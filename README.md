@@ -9,10 +9,10 @@ Small and lightweight vibe coded market watching app
 
 A very small app for watching the major US stocks. One window, two forms:
 
-- **Compact ticker.** A small strip with the indexes and a scrolling tape of about 70 large US stocks.
+- **Compact ticker.** A small strip with the indexes and a scrolling tape of about 70 large US stocks. Every ninth cell is a headline about one of them, from a trusted outlet or an SEC filing, and the headlines rotate each refresh.
 - **Full-screen analysis.** Expand the same window and it becomes a dashboard: biggest movers, sector performance, predicted next moves, and the counterpoints to each prediction.
 
-No install, no account, no API key. The whole app is `index.html` plus a tiny local server that fetches prices.
+No install, no account, no API key. The whole app is `index.html` plus a tiny local server that fetches prices and news.
 
 ## Start it
 
@@ -30,7 +30,8 @@ The server listens on `http://localhost:17872` (your machine only; it moves to t
 |---|---|
 | Click the expand button, press `F`, or maximize the window | Full-screen analysis |
 | Press `Esc`, press `F` again, or click **Compact** | Back to the small ticker |
-| Click any stock, sector, or index | Its detail sheet: one-year chart, statistics, prediction, counterpoints |
+| Click any stock, sector, or index | Its detail sheet: one-year chart, statistics, prediction, counterpoints, and for stocks the headlines behind its biggest recent moves |
+| Click a news cell in the tape, or any headline | The article opens in your normal browser |
 | Press `R` | Refresh now |
 | Drag the bar (Windows window) | Move the window |
 | Click the thin bar, click the ↕ button, or press `T` (Windows window) | Throw the window to the top or bottom edge of the screen |
@@ -48,6 +49,9 @@ Tip: on Windows, PowerToys "Always on Top" (`Win+Ctrl+T`) will pin the compact t
 - **Sector outlook:** predicted winning and losing sectors versus the S&P 500 over the short term (1 to 2 weeks), medium term (1 to 3 months), and long term (6 to 12 months), each with its reasons, a counterpoint, a full ranking of all 11 sectors, and horizon-level caveats.
 - **Predicted next moves:** a lean (up, down, or no clear edge) for the overall market and the ten biggest movers, the reasons behind it, a typical next-session price range, and what would change the read.
 - **Counterpoints:** every prediction lists the strongest arguments against itself.
+- **News behind the moves:** the latest trusted headlines and SEC filings next to the session's biggest movers, plus market headlines. When a mover has no headline, it says whether the move was mostly the market or the sector.
+- **News check:** each prediction gets a short check against the news: a fresh earnings filing or leadership change, unusually heavy coverage, or headline wording that agrees with or cuts against the lean. It is shown beside the lean and never changes it or the scorecard.
+- **What moved it:** in a stock's detail sheet, its three biggest sessions of the past month, each with the headlines published from the previous close to that evening.
 - **Prediction scorecard:** how the past leans actually turned out. The app remembers each session's leans and checks them against the next session's close, then shows the hit rate overall, for each of the six signals on its own, and for the overall market lean, next to the share of stocks that rose anyway.
 - **Full statistics:** a sortable table of every stock with returns, RSI, volatility, beta, distance from the 52-week high, and volume.
 
@@ -55,7 +59,7 @@ Tip: on Windows, PowerToys "Always on Top" (`Win+Ctrl+T`) will pin the compact t
 
 The "lean" is a weighted blend of six simple, well-known price signals: trend (50-day and 200-day averages), one-month momentum, RSI (overbought or oversold), the size of the latest move, the sector's recent strength, and the broad market's state. The sector outlook works the same way but compares each sector with the S&P 500: one-month relative strength, RSI, and breadth for the short term; three- and six-month relative strength, trend, and market regime for the medium term; twelve-month relative strength, a two-year reversal measure, distance from the 52-week high, the 200-day trend, and volatility for the long term. Signals that agree with the lean are shown as reasons. Signals that disagree are shown as counterpoints, along with structural objections such as "a move this large probably has a news catalyst the model cannot see."
 
-**This is speculative and is not financial advice.** The model sees only prices. It knows nothing about earnings, news, valuations, or your circumstances. The numbers such as "56/44" are a rough score, not a calibrated probability. Expect it to be wrong often.
+**This is speculative and is not financial advice.** The model sees only prices. News is shown next to it as a check but is never an input, and it knows nothing about valuations or your circumstances. The numbers such as "56/44" are a rough score, not a calibrated probability. Expect it to be wrong often.
 
 ### The scorecard
 
@@ -78,6 +82,20 @@ If the feed cannot be reached, the app falls back in this order and always tells
 
 Add `?demo` to the address to force demo mode.
 
+### News
+
+Everything here is free and needs no key. The local server relays three fixed sources and nothing else:
+
+| Source | What it gives | Limits |
+|---|---|---|
+| Google News RSS search, limited with `site:` filters to Reuters, AP, Bloomberg, WSJ, Financial Times, CNBC, MarketWatch, Barron's, The New York Times and Axios | Headlines, outlet, time, link | Up to 100 results per search, so companies are searched four at a time. Google allows the feed for personal, non-commercial reading. Paywalled outlets show the headline but may not let you read the article. |
+| SEC EDGAR 8-K filings | The company's own official disclosures, translated from item numbers (for example 2.02 = results, 5.02 = executive change) | Fetched for the session's biggest movers and any stock you open, at most every few hours. |
+| Bluesky posts from company accounts whose handle is the company's own web domain (Bluesky verifies that) | Official posts | Only Microsoft, Netflix and Cisco have such an account among the watched stocks, and they rarely post. |
+
+Headlines are matched to stocks by company name (edit `NEWS_TERMS` in `index.html` to tune that), so an occasional one will be off, like a story about the fruit. Headlines refresh every 30 minutes around market hours and every 90 minutes otherwise, one request at a time, and the last month is kept in browser storage so past big moves keep their headlines. News is hidden while prices are simulated, so real headlines are never paired with made-up moves.
+
+What is not included, because it is not free or not reachable without an account: X (Twitter), Truth Social, LinkedIn, Threads, Facebook and Instagram all need paid API access or an app review, so posts by executives on those platforms are not shown. Their news usually reaches the outlets above or an 8-K within hours.
+
 ## Change the watchlist
 
 Open `index.html` in a text editor and edit the `WATCHLIST` block near the top of the script. Each line is a sector followed by `SYMBOL Name` pairs separated by `|`. Use Yahoo's symbols (for example `BRK-B`). Save and reload.
@@ -91,7 +109,7 @@ Open `index.html` in a text editor and edit the `WATCHLIST` block near the top o
 | `server.ps1` | Windows local server, run by the launcher |
 | `window.ps1` | Windows frameless window, started by the server |
 | `server.py` | Local server for Mac, Linux, or Windows with Python |
-| `tests/` | Browser tests and a mock price feed |
+| `tests/` | Browser tests and a mock price and news feed |
 | `IMPROVEMENTS.md` | The backlog the weekly improvement run works from |
 
 Both servers accept `--port`/`-Port` to change the port, `--no-open`/`-NoOpen` to skip opening a window, and `--stay`/`-Stay` to keep running after the window closes.

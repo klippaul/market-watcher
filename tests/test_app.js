@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const DEMO = 'http://localhost:8787/?demo', LIVE = 'http://localhost:8788/';
+const DEMO = 'http://localhost:8787/?demo', LIVE = 'http://localhost:8788/?newsgap=20';
 const shots = path.join(__dirname, 'shots');
 let failures = 0, mock = null;
 const check = (name, cond, detail) => { console.log((cond ? 'ok    ' : 'FAIL  ') + name + (cond || detail === undefined ? '' : '  -> ' + JSON.stringify(detail))); if (!cond) failures++; };
@@ -29,6 +29,7 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     check('small window shows the compact ticker', await p.evaluate(() => document.body.className) === 'mode-ticker');
     check('tape lists every stock twice (seamless loop)', await p.locator('#tape-track .ti').count() >= 120);
     check('demo badge is shown', /DEMO/.test(await p.locator('#t-meta').innerText()));
+    check('no news cells next to simulated prices', await p.locator('#tape-track .tn').count() === 0);
     await p.screenshot({ path: path.join(shots, 'compact.png') });
     p = await open(DEMO, 420, 520);
     check('tall compact window shows the heat board', await p.locator('#board .chip').count() >= 60);
@@ -89,6 +90,34 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     let s = await st();
     check('live data loads through the proxy', s.source === 'live' && s.n >= 80 && s.preds >= 70 && s.weekly === 12, s);
     check('a symbol missing from the feed is tolerated', await p.evaluate(() => !S.stats.PLTR));
+
+    // ── news: Google News RSS (trusted outlets only), SEC 8-K filings and official Bluesky posts, all through the local server
+    await p.waitForFunction(() => S.news.ok && !S.news.busy && S.news.at.g0, null, { timeout: 20000 });
+    const nw = await p.evaluate(() => { const its = Object.values(S.news.items); return {
+      n: its.length, fool: its.some(i => /Fool/.test(i.source)), nvda: newsFor('NVDA', 36, ['news']).length, msft: newsFor('MSFT', 36, ['news']).length,
+      market: marketNews(24).length, social: its.filter(i => i.kind === 'social').map(i => i.title), sources: [...new Set(its.map(i => i.source))] }; });
+    check('headlines load and are matched to their stocks', nw.nvda === 3 && nw.msft === 1 && nw.market === 2, nw);
+    check('headlines from outlets outside the trusted list are dropped', !nw.fool, nw.sources);
+    check('official Bluesky posts load and reposts are skipped', nw.social.length === 3 && nw.social.every(t => /launches today/.test(t)), nw.social);
+    check('news card lists headlines next to the movers and market headlines', await p.locator('#a-news .nmov .nl').count() >= 1 && await p.locator('#a-news .nmkt .nl').count() === 2);
+    const chk = await p.evaluate(() => { const k = Object.keys(S.news.at).find(k => k.startsWith('sec:')), sym = k && k.slice(4), c = sym && newsCheck(sym, S.pred[sym]); return { sym, lines: c ? c.lines.map(l => l.k + ': ' + l.t) : null }; });
+    check('news check flags a fresh earnings filing and a leadership change from the SEC', chk.lines && chk.lines.some(t => /^con: Earnings were filed with the SEC/.test(t)) && chk.lines.some(t => /^ctx: Leadership change filed/.test(t)), chk);
+    check('news never changes the lean', await p.evaluate(() => !JSON.stringify(S.pred.NVDA || {}).includes('Earnings were filed')));
+    await p.evaluate(() => { S.selected = 'NVDA'; renderDetail(); });
+    await p.waitForFunction(() => S.news.at['deep:NVDA'] && !S.news.busy, null, { timeout: 15000 }); await sleep(200);
+    const dn = await p.evaluate(() => ({ days: document.querySelectorAll('#sheet .bd').length, withNews: [...document.querySelectorAll('#sheet .bd')].filter(b => b.querySelector('.nl')).length, latest: document.querySelectorAll('#sheet .dnews > .nl').length, check: !!document.querySelector('#sheet .ncheck') }));
+    check('detail sheet explains the biggest recent sessions with headlines from around them', dn.days === 3 && dn.withNews === 3 && dn.latest >= 5 && dn.check, dn);
+    await p.screenshot({ path: path.join(shots, 'news-detail.png') });
+    await p.keyboard.press('Escape');
+    const pt = await open(LIVE, 680, 138);
+    await pt.waitForFunction(() => S.news.ok && !S.news.busy, null, { timeout: 20000 }); await pt.evaluate(() => renderTicker());
+    const tn = await pt.evaluate(() => [...document.querySelectorAll('#tape-track .tn')].map(a => ({ href: a.getAttribute('href'), target: a.target, k: a.querySelector('.tn-k').textContent })));
+    check('a news cell rolls through the ticker tape between stocks, opening the article in the browser', tn.length >= 4 && tn.every(t => /^https:/.test(t.href) && t.target === '_blank'), tn.slice(0, 3));
+    const r1 = await pt.evaluate(() => [...document.querySelectorAll('#tape-track > .tn')].map(a => a.dataset.news).join()); await pt.evaluate(() => renderTicker());
+    check('the news cells rotate to other headlines on the next refresh', r1 !== await pt.evaluate(() => [...document.querySelectorAll('#tape-track > .tn')].map(a => a.dataset.news).join()));
+    await pt.screenshot({ path: path.join(shots, 'compact-news.png') });
+    check('the news relay refuses anything but its three sources', await pt.evaluate(async () => (await fetch('api/news?src=http://evil.example&q=x')).status === 400 && (await fetch('api/news?src=sec&q=../../etc')).status === 400));
+    await pt.context().close();
 
     // ── prediction scorecard: today's leans are recorded, and an earlier session's leans are scored against the next close
     const rec = await p.evaluate(() => { const sc = scoreLoad(), days = Object.keys(sc.open), o = sc.open[days[0]] || { r: {} }, rows = Object.values(o.r);

@@ -225,6 +225,30 @@ td .sym{font-weight:650} td .nm{display:block;font-size:11px;color:var(--muted);
 .sheet{background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);width:min(1120px,100%);padding:16px 18px 18px}
 .m-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .m-head h2{margin:0;font-size:20px} .m-head .nm{color:var(--ink2)} .m-head .px{font-size:20px;font-weight:650;margin-left:auto;font-variant-numeric:tabular-nums}
+/* news */
+.tn{color:inherit;text-decoration:none}
+.tn .tn-k{font-size:.5em;font-weight:700;letter-spacing:.06em;padding:.12em .45em;border-radius:4px;background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--ink);align-self:center}
+.tn .tn-k.filing{background:color-mix(in srgb,var(--warn) 30%,transparent)} .tn .tn-k.social{background:color-mix(in srgb,var(--s3) 28%,transparent)}
+.tn .tn-h{font-size:.68em;color:var(--ink)}
+.tn .tn-s{font-size:.52em;color:var(--muted);flex:none}
+.ncheck{margin-top:6px;padding:6px 8px;border-radius:7px;background:var(--surface2);font-size:12px}
+.ncheck h3{margin:0 0 3px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.ncheck ul{margin:0 0 3px;padding:0;list-style:none} .ncheck li{margin:0 0 3px;color:var(--ink2);line-height:1.38}
+.nk{display:inline-block;font-size:10px;font-weight:650;padding:0 5px;border-radius:4px;border:1px solid var(--border);color:var(--muted);margin-right:2px}
+.nk.pro{color:var(--up-ink);border-color:color-mix(in srgb,var(--up) 50%,transparent)} .nk.con{color:var(--warn-ink);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
+.nl{display:grid;grid-template-columns:auto 1fr;column-gap:7px;padding:4px 5px;border-radius:6px;color:inherit;text-decoration:none;font-size:12px;line-height:1.35}
+.nl:hover{background:var(--surface2)} .nl .nl-t{color:var(--ink)} .nl .nl-s{grid-column:2;font-size:11px;color:var(--muted)}
+.nl .nl-k{grid-row:span 2;font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding-top:2px;width:62px}
+.nl .nl-k.filing{color:var(--warn-ink)} .nl .nl-k.social{color:var(--s3)}
+.ngrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px} .ngrid h3{margin:0 0 3px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.nmov{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;align-content:start}
+.nrow{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px;padding:5px 0;border-top:1px solid var(--grid)}
+.nr-h{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:1px} .nr-h .nm{font-size:11px;color:var(--muted)} .nr-h:hover b{text-decoration:underline}
+.nrow .hint{margin:3px 0 0}
+.dnews{margin-top:14px;border-top:1px solid var(--grid);padding-top:10px} .dnews h2{font-size:13.5px;margin:0 0 2px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline} .dnews h2 .sub{font-weight:400;color:var(--muted);font-size:11.5px}
+.bds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px} .bd-h{font-size:12.5px;margin-bottom:2px}
+@media (max-width:1100px){ .ngrid,.nmov{grid-template-columns:1fr} }
+@media (max-width:860px){ .bds{grid-template-columns:1fr} }
 .m-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px;margin-top:10px}
 @media (max-width:860px){ .m-grid{grid-template-columns:1fr} }
 .chart{position:relative}
@@ -282,13 +306,14 @@ td .sym{font-weight:650} td .nm{display:block;font-size:11px;color:var(--muted);
     </div>
   </header>
   <div id="a-alert"></div>
-  <div class="notice"><span>⚠</span><span><b>Speculative, not financial advice.</b> Every "lean" below comes from a simple rule-based model that only sees prices. It knows nothing about earnings, news, or your situation, and it will often be wrong. Each call is shown with the strongest arguments against it.</span></div>
+  <div class="notice"><span>⚠</span><span><b>Speculative, not financial advice.</b> Every "lean" below comes from a simple rule-based model that only sees prices. Headlines and filings are shown beside it as a check, but they never change the lean, and it knows nothing about your situation. It will often be wrong. Each call is shown with the strongest arguments against it.</span></div>
   <div id="a-kpis" class="kpis"></div>
   <div class="cols">
     <div class="col c1" id="a-movers"></div>
     <div class="col c2" id="a-sectors"></div>
     <div class="col c3" id="a-preds"></div>
   </div>
+  <div class="card sect" id="a-news"></div>
   <div class="card sect" id="a-outlook"></div>
   <div class="card sect" id="a-score"></div>
   <div class="card sect" id="a-heat"></div>
@@ -366,6 +391,7 @@ const S = {
   force:null, selected:null, sectorRange:'chg', sort:{key:'chg', dir:-1},
   dailyAt:0, loading:false, timer:null,
   score:{v:1, open:{}, days:[]}, scoreAsk:0,
+  news:{items:{}, at:{}, ok:0, err:'', busy:false, rot:0},
 };
 
 /* ───────── helpers ───────── */
@@ -580,6 +606,7 @@ async function refresh(manual) {
   const wait = S.source === 'demo' ? (FORCE_DEMO ? 5e3 : 30e3) : failed ? 30e3 : st === 'open' ? 60e3 : (st === 'pre' || st === 'post') ? 120e3 : 600e3;
   S.nextAt = Date.now() + wait;
   S.timer = setTimeout(refresh, wait);
+  newsPump();
 }
 
 /* ───────── statistics ───────── */
@@ -952,6 +979,272 @@ function sourceBadge(short) {
 }
 const statusHtml = ms => `<span class="dot"></span>${esc(ms.label)}`;
 
+/* ───────── news ─────────
+   Free sources only, no keys. Relayed by the local server (a page may not call these sites itself):
+   · Google News RSS, limited to the outlets below with site: filters
+   · SEC EDGAR 8-K filings, the company's own official disclosures
+   · Bluesky posts from company accounts whose handle is the company's own web domain (Bluesky verifies that)
+   News is context shown next to the leans. It is never fed into the lean or the scorecard. */
+const NEWS_OUTLETS = ['reuters.com', 'apnews.com', 'bloomberg.com', 'wsj.com', 'ft.com', 'cnbc.com', 'marketwatch.com', 'barrons.com', 'nytimes.com', 'axios.com'];
+const NEWS_SOCIAL = {MSFT: 'microsoft.com', NFLX: 'netflix.com', CSCO: 'cisco.com'};   // watched companies with a Bluesky account on their own domain (checked Nov 2026; they post rarely). Add more as SYMBOL: 'handle'.
+// Words a headline must contain to count for a stock (case-sensitive). Default: the company name as written in the watchlist.
+const NEWS_TERMS = {
+  NVDA: ['Nvidia', 'NVIDIA'], GOOGL: ['Alphabet', 'Google'], META: ['Meta'], DIS: ['Disney'], TMUS: ['T-Mobile'], T: ['AT&T'],
+  'BRK-B': ['Berkshire'], JPM: ['JPMorgan'], GS: ['Goldman'], V: ['Visa Inc', "Visa's", 'Visa and Mastercard', 'Mastercard and Visa'],
+  MCD: ["McDonald's", 'McDonalds'], BKNG: ['Booking Holdings'], GE: ['GE Aerospace'], LLY: ['Eli Lilly', 'Lilly'], XOM: ['Exxon'],
+  NEE: ['NextEra'], FCX: ['Freeport'], JNJ: ['Johnson & Johnson', 'J&J'], PG: ['Procter & Gamble', 'P&G'], RTX: ['RTX', 'Raytheon'],
+  BAC: ['Bank of America', 'BofA'], UNH: ['UnitedHealth'], CRM: ['Salesforce'], AMT: ['American Tower'],
+};
+const NEWS_TICKER_OK = sym => sym.length >= 3 && !['LOW', 'COP', 'CAT'].includes(sym);   // also match "NVDA" itself, but not tickers that are everyday words
+const NEWS_KEY = 'ticker-news-v1';
+const NEWS_GROUP = 4;            // companies per Google News query (each answer holds at most 100 headlines, and one busy name can fill it)
+const NEWS_GAP = +PARAMS.get('newsgap') || 1500;   // ms between requests, to stay polite (tests shorten it)
+const HOUR = 3600e3;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const NEWS_RE = {};
+UNIVERSE.forEach(u => {
+  const terms = NEWS_TERMS[u.sym] || [u.name];
+  const parts = terms.map(t => (/^\w/.test(t) ? '\\b' : '') + reEsc(t) + (/\w$/.test(t) ? '\\b' : ''));
+  if (NEWS_TICKER_OK(u.sym)) parts.push('\\b' + reEsc(u.sym) + '\\b');
+  NEWS_RE[u.sym] = new RegExp(parts.join('|'));
+});
+const newsQueryTerms = syms => syms.map(s => (NEWS_TERMS[s] || [INFO[s].name]).map(t => /[\s&'-]/.test(t) ? `"${t}"` : t).join(' OR ')).join(' OR ');
+const SITES = '(' + NEWS_OUTLETS.map(d => 'site:' + d).join(' OR ') + ')';
+const NEWS_GROUPS = [];
+for (let i = 0; i < UNIVERSE.length; i += NEWS_GROUP) NEWS_GROUPS.push(UNIVERSE.slice(i, i + NEWS_GROUP).map(u => u.sym));
+const SEC_ITEMS = {
+  '1.01': 'Signed a material agreement', '1.02': 'Ended a material agreement', '1.03': 'Bankruptcy or receivership', '1.05': 'Cybersecurity incident',
+  '2.01': 'Completed an acquisition or sale', '2.02': 'Reported results (earnings)', '2.03': 'Took on a material debt obligation', '2.04': 'Debt obligation accelerated',
+  '2.05': 'Restructuring or exit costs', '2.06': 'Material impairment', '3.01': 'Listing standards notice', '3.02': 'Unregistered share sale', '3.03': 'Changed shareholder rights',
+  '4.01': 'Changed auditor', '4.02': 'Past financials no longer reliable', '5.01': 'Change in control', '5.02': 'Executive or director change',
+  '5.03': 'Changed bylaws or fiscal year', '5.07': 'Shareholder vote results', '7.01': 'Regulation FD disclosure (often slides or a press release)', '8.01': 'Other material event',
+};
+const TONE_UP = /\b(beats?|record|upgrade[sd]?|surges?|soars?|jumps?|rall(y|ies)|raises?|raised|wins?|approv(al|ed|es)|buybacks?|tops?|gains?|rises?|climbs?|boosts?|strong(er)?|outperform\w*|rebounds?|hikes? (its )?(dividend|forecast|guidance))\b/i;
+const TONE_DN = /\b(miss(es)?|missed|downgrade[sd]?|cuts?|probe[sd]?|investigat\w+|lawsuits?|sues|sued|recalls?|plunges?|slumps?|falls?|drops?|tumbles?|sinks?|warns?|warning|layoffs?|fined?|antitrust|bans?|delay(s|ed)?|weak(er)?|slides?|halts?|slows?|losses|lose|loses|crash\w*|subpoena\w*|fraud|short seller)\b/i;
+const toneOf = t => (TONE_UP.test(t) ? 1 : 0) - (TONE_DN.test(t) ? 1 : 0);
+
+function newsLoad() {
+  try { const n = JSON.parse(localStorage.getItem(NEWS_KEY)); if (n && n.v === 1) return n; } catch (e) { /* unreadable */ }
+  return null;
+}
+function newsSave() {
+  const N = S.news, cut = Date.now() - 35 * 24 * HOUR;   // a month, so past big moves keep their headlines
+  const items = Object.values(N.items).filter(it => it.time > cut).sort((a, b) => b.time - a.time).slice(0, 1500);
+  N.items = Object.fromEntries(items.map(it => [it.id, it]));
+  try { localStorage.setItem(NEWS_KEY, JSON.stringify({v: 1, items: N.items, at: N.at})); } catch (e) { /* storage full or blocked */ }
+}
+function newsAdd(list) { for (const it of list) { const old = S.news.items[it.id]; S.news.items[it.id] = old ? Object.assign(old, it, {syms: [...new Set(old.syms.concat(it.syms))]}) : it; } }
+const newsId = s => 'n' + hash(s).toString(36);
+const normTitle = t => t.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+
+async function fetchText(url, ms) {
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), ms || 20000);
+  try { const r = await fetch(url, {signal: ctl.signal, cache: 'no-store'}); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.text(); }
+  finally { clearTimeout(tm); }
+}
+const newsUrl = (src, q) => `${API}/news?src=${src}&q=${encodeURIComponent(q)}`;
+function parseGoogle(xml, onlySyms, market) {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('unreadable news feed');
+  const out = [];
+  for (const el of doc.querySelectorAll('item')) {
+    const src = el.querySelector('source'), srcUrl = src ? src.getAttribute('url') || '' : '';
+    let host = ''; try { host = new URL(srcUrl).hostname.replace(/^www\./, ''); } catch (e) { /* no source */ }
+    if (!NEWS_OUTLETS.some(d => host === d || host.endsWith('.' + d))) continue;   // trusted outlets only, even if the search strays
+    const source = src ? src.textContent.trim() : host;
+    let title = (el.querySelector('title') || {}).textContent || '';
+    if (source && title.endsWith(' - ' + source)) title = title.slice(0, -(source.length + 3));
+    title = title.trim(); if (!title) continue;
+    const time = Date.parse((el.querySelector('pubDate') || {}).textContent || ''); if (!isFinite(time)) continue;
+    const syms = (onlySyms || UNIVERSE.map(u => u.sym)).filter(s => NEWS_RE[s] && NEWS_RE[s].test(title));
+    if (!syms.length && !market) continue;
+    out.push({id: newsId(normTitle(title)), kind: 'news', title, url: (el.querySelector('link') || {}).textContent || '', source: source.replace(/\.com$/, ''), time, syms, market: !!market && !syms.length, tone: toneOf(title)});
+  }
+  return out;
+}
+function parseSec(xml, sym) {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('unreadable SEC feed');
+  const out = [];
+  for (const e of doc.getElementsByTagName('entry')) {
+    const get = n => { const x = e.getElementsByTagName(n)[0]; return x ? x.textContent.trim() : ''; };
+    const time = Date.parse(get('updated') || get('filing-date')); if (!isFinite(time)) continue;
+    const codes = (get('items-desc').match(/\d\.\d\d/g) || []).filter(c => c !== '9.01');
+    const what = codes.map(c => SEC_ITEMS[c] || 'Item ' + c);
+    const link = e.getElementsByTagName('link')[0];
+    out.push({id: newsId('sec' + sym + (get('accession-number') || time)), kind: 'filing', title: what.length ? what.join('; ') : 'Current report', codes,
+      url: link ? link.getAttribute('href') : '', source: 'SEC 8-K', time, syms: [sym], tone: 0});
+  }
+  return out;
+}
+function parseBsky(json, sym) {
+  const j = JSON.parse(json), out = [];
+  for (const f of j.feed || []) {
+    if (f.reason) continue;   // reposts of other people's posts
+    const p = f.post || {}, r = p.record || {}, text = String(r.text || '').replace(/\s+/g, ' ').trim();
+    const time = Date.parse(r.createdAt || p.indexedAt); if (!text || !isFinite(time)) continue;
+    const handle = (p.author && p.author.handle) || NEWS_SOCIAL[sym], rkey = String(p.uri || '').split('/').pop();
+    out.push({id: newsId(p.uri || text), kind: 'social', title: text.length > 220 ? text.slice(0, 217) + '…' : text, url: `https://bsky.app/profile/${handle}/post/${rkey}`,
+      source: '@' + handle + ' on Bluesky', time, syms: [sym], tone: 0});
+  }
+  return out;
+}
+
+// Work queue: one request at a time, a little apart. Jobs are keyed so a job already waiting is not added twice.
+function newsJobs() {
+  const N = S.news, now = Date.now(), st = marketState().key, every = (st === 'open' || st === 'pre' || st === 'post') ? 30 * 60e3 : 90 * 60e3, jobs = [];
+  const due = (k, ttl) => !N.at[k] || now - N.at[k] > ttl;
+  if (due('market', every)) jobs.push({k: 'market', req: ['google', `("stock market" OR "Wall Street" OR stocks OR "S&P 500" OR Nasdaq OR "Federal Reserve") ${SITES} when:1d`], parse: x => parseGoogle(x, null, true)});
+  NEWS_GROUPS.forEach((g, i) => { if (due('g' + i, every)) jobs.push({k: 'g' + i, req: ['google', `(${newsQueryTerms(g)}) ${SITES} when:2d`], parse: x => parseGoogle(x, g)}); });
+  // official filings for the session's biggest and most unusual movers, plus any stock that is open in the detail sheet
+  const stocks = stockStats(), movers = stocks.slice().sort((a, b) => Math.abs(b.chg) - Math.abs(a.chg)).slice(0, 8)
+    .concat(stocks.filter(s => ok(s.z)).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 4)).map(s => s.sym);
+  if (S.selected && NEWS_RE[S.selected]) movers.unshift(S.selected);
+  [...new Set(movers)].forEach(sym => { if (due('sec:' + sym, 3 * HOUR)) jobs.push({k: 'sec:' + sym, req: ['sec', sym], parse: x => parseSec(x, sym)}); });
+  Object.entries(NEWS_SOCIAL).forEach(([sym, h]) => { if (due('bsky:' + sym, 2 * HOUR)) jobs.push({k: 'bsky:' + sym, req: ['bsky', h], parse: x => parseBsky(x, sym)}); });
+  if (S.selected && NEWS_RE[S.selected] && due('deep:' + S.selected, 30 * 60e3)) {
+    const sym = S.selected;
+    jobs.unshift({k: 'deep:' + sym, req: ['google', `(${newsQueryTerms([sym])}) ${SITES} when:30d`], parse: x => parseGoogle(x, [sym])});
+  }
+  return jobs;
+}
+const newsEnabled = () => !FORCE_DEMO && location.protocol !== 'file:';
+async function newsPump() {
+  const N = S.news;
+  if (!newsEnabled() || N.busy || document.hidden) return;
+  N.busy = true;
+  try {
+    for (let n = 0; n < 60; n++) {
+      const job = newsJobs()[0]; if (!job) break;       // re-planned each time, so a stock opened meanwhile goes first
+      if (n) await sleep(NEWS_GAP);
+      const headline = /^(g\d|market|deep)/.test(job.k);
+      try {
+        newsAdd(job.parse(await fetchText(newsUrl.apply(null, job.req))));
+        N.at[job.k] = Date.now(); N.ok = Date.now(); N.err = '';
+      } catch (e) {
+        N.at[job.k] = Date.now() - (/^(g\d|market)/.test(job.k) ? 15 * 60e3 : 0);   // headlines retry within the hour, the rest on their normal schedule
+        N.err = (job.k.startsWith('sec') ? 'SEC filings: ' : job.k.startsWith('bsky') ? 'Bluesky: ' : 'headlines: ') + (e && e.message || e);
+        if (headline && !N.ok) { newsRender(job.k); break; }   // headline feed unreachable: try again later
+      }
+      if (n % 3 === 2 || job.k.startsWith('deep') || !newsJobs().length) { newsSave(); newsRender(job.k); }
+    }
+  } finally { N.busy = false; }
+}
+function newsRender(k) {
+  try {
+    if (!Object.keys(S.stats).length) return;
+    if (currentMode() === 'ticker') renderTicker();
+    else if (k && k.startsWith('deep')) { if (S.selected) renderDetail(); }
+    else { renderAnalysis(); if (S.selected) renderDetail(); }
+  } catch (e) { console.error(e); }
+}
+
+// Queries over the pool
+const newsFor = (sym, hours, kinds) => { const cut = Date.now() - hours * HOUR; return Object.values(S.news.items).filter(it => it.time >= cut && it.syms.includes(sym) && (!kinds || kinds.includes(it.kind))).sort((a, b) => b.time - a.time); };
+const marketNews = hours => { const cut = Date.now() - hours * HOUR; return Object.values(S.news.items).filter(it => it.market && it.time >= cut).sort((a, b) => b.time - a.time); };
+function dedupe(list) { const seen = new Set(); return list.filter(it => { const k = normTitle(it.title).slice(0, 48); if (seen.has(k)) return false; seen.add(k); return true; }); }
+const ago = ms => { const m = Math.max(0, Math.round((Date.now() - ms) / 60e3)); return m < 60 ? m + 'm ago' : m < 48 * 60 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
+const whenFull = ms => new Date(ms).toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+const KIND_LABEL = {news: 'News', filing: 'SEC filing', social: 'Official post'};
+
+// What the news says next to a lean: facts first, then a crude keyword tone that is labelled as such.
+function newsCheck(sym, pr) {
+  if (!NEWS_RE[sym] || !S.news.ok) return null;
+  const out = [], heads = dedupe(newsFor(sym, 72, ['news'])), files = newsFor(sym, 24 * 8, ['filing']);
+  const earn = files.find(f => f.codes && f.codes.includes('2.02') && Date.now() - f.time < 4 * 24 * HOUR);
+  if (earn) out.push({k: 'con', t: `Earnings were filed with the SEC ${ago(earn.time)}. Price-only signals are least reliable right after results.`});
+  const exec = files.find(f => f.codes && f.codes.includes('5.02'));
+  if (exec) out.push({k: 'ctx', t: `Leadership change filed with the SEC ${ago(exec.time)}.`});
+  const other = files.filter(f => f !== earn && f !== exec)[0];
+  if (other) out.push({k: 'ctx', t: `SEC filing ${ago(other.time)}: ${other.title}.`});
+  const recent = heads.filter(h => Date.now() - h.time < 48 * HOUR);
+  if (recent.length >= 6) out.push({k: 'con', t: `Heavy coverage: ${recent.length} trusted headlines in 2 days. News-driven moves can override price patterns.`});
+  const up = heads.filter(h => h.tone > 0).length, dn = heads.filter(h => h.tone < 0).length;
+  if (heads.length >= 3 && Math.abs(up - dn) >= 2) {
+    const tone = up > dn ? 1 : -1, word = tone > 0 ? 'positive' : 'negative';
+    const rel = pr && pr.dir ? (pr.dir === tone ? ' That agrees with the lean.' : ' That cuts against the lean.') : '';
+    out.push({k: pr && pr.dir ? (pr.dir === tone ? 'pro' : 'con') : 'ctx', t: `Headline wording leans ${word}: ${up} upbeat and ${dn} downbeat of ${heads.length} headlines in 3 days (a crude keyword count).${rel}`});
+  } else if (!heads.length && !files.length) out.push({k: 'ctx', t: 'No trusted-outlet headline or SEC filing in the last 3 days, so the read rests on price alone.'});
+  return {lines: out, heads: heads.slice(0, 2)};
+}
+function newsCheckHtml(sym, pr) {
+  const c = newsCheck(sym, pr); if (!c || !c.lines.length) return '';
+  const tag = {pro: '<span class="nk pro">supports</span>', con: '<span class="nk con">caution</span>', ctx: '<span class="nk">context</span>'};
+  return `<div class="ncheck"><h3>News check</h3><ul>${c.lines.map(l => `<li>${tag[l.k]} ${esc(l.t)}</li>`).join('')}</ul>${c.heads.map(newsLine).join('')}</div>`;
+}
+function newsLine(it) {
+  return `<a class="nl" href="${esc(it.url)}" target="_blank" rel="noopener" title="${esc(it.title)} (${esc(it.source)}, ${esc(whenFull(it.time))})"><span class="nl-k ${it.kind}">${KIND_LABEL[it.kind]}</span><span class="nl-t">${esc(it.title)}</span><span class="nl-s">${esc(it.source)} · ${ago(it.time)}</span></a>`;
+}
+// Headlines from around one session: from the previous close to the evening after this one (when the "why it moved" stories land).
+function sessionNews(sym, k) {
+  const d = S.daily[sym], q = S.quotes[sym]; if (!d || !q) return [];
+  const close = i => (dayOf(d.t[i], q.gmt) * 86400 + 16 * 3600 - q.gmt) * 1000;
+  const from = k > 0 ? close(k - 1) : close(k) - 24 * HOUR, to = close(k) + 4 * HOUR;
+  return dedupe(Object.values(S.news.items).filter(it => it.syms.includes(sym) && it.time >= from && it.time <= to).sort((a, b) => (b.kind === 'filing') - (a.kind === 'filing') || b.time - a.time));
+}
+function bigDays(sym, n) {
+  const d = S.daily[sym], st = S.stats[sym]; if (!d || !st || !ok(st.sigma) || d.c.length < 25) return [];
+  const rows = [];
+  for (let k = d.c.length - 22; k < d.c.length; k++) { const a = d.c[k - 1], b = d.c[k]; if (ok(a) && ok(b) && a > 0) rows.push({k, ret: b / a - 1}); }
+  return rows.sort((x, y) => Math.abs(y.ret) - Math.abs(x.ret)).slice(0, n).sort((x, y) => y.k - x.k);
+}
+function detailNewsHtml(sym) {
+  if (!NEWS_RE[sym]) return '';
+  const N = S.news;
+  if (!newsEnabled()) return `<div class="dnews"><h2>News</h2><p class="hint">News needs the app's local server, so it is off in demo mode.</p></div>`;
+  const loading = !N.at['deep:' + sym];
+  const st = S.stats[sym], q = S.quotes[sym], d = S.daily[sym];
+  const days = bigDays(sym, 3).map(r => {
+    const items = sessionNews(sym, r.k).slice(0, 3), date = new Date((dayOf(d.t[r.k], q.gmt) * 86400) * 1000).toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC'});
+    const z = st.sigma ? Math.abs(r.ret) / st.sigma : null;
+    return `<div class="bd"><div class="bd-h"><b>${date}</b> ${pctSpan(r.ret)}${ok(z) ? `<span class="muted"> · ${z.toFixed(1)}σ</span>` : ''}</div>${items.length ? items.map(newsLine).join('') : `<p class="hint">${loading ? 'Looking for headlines…' : 'No trusted headline found around this session. It may have moved with its sector or the market.'}</p>`}</div>`;
+  }).join('');
+  const all = dedupe(newsFor(sym, 24 * 8)).slice(0, 8);
+  return `<div class="dnews"><h2>What moved it <span class="sub">biggest sessions of the last month, with headlines from the previous close to that evening</span></h2>
+    <p class="hint">Headlines near a move are clues, not proof of cause. Check the timing and the sector move before trusting them.</p><div class="bds">${days || '<p class="hint">Needs a month of price history.</p>'}</div>
+    <h2 style="margin-top:10px">Latest news <span class="sub">${esc(NEWS_OUTLETS.length)} trusted outlets, SEC filings${NEWS_SOCIAL[sym] ? ', official Bluesky account' : ''}</span></h2>
+    ${all.length ? all.map(newsLine).join('') : `<p class="hint">${loading ? 'Loading news…' : N.err && !N.ok ? 'News is unreachable right now (' + esc(N.err) + ').' : 'Nothing in the last week.'}</p>`}</div>`;
+}
+function renderNewsCard() {
+  const el = $('#a-news'); if (!el) return;
+  const N = S.news;
+  if (!newsEnabled() || S.source === 'demo') { el.innerHTML = `<h2>News behind the moves</h2><p class="hint">${S.source === 'demo' ? 'Hidden while prices are simulated, so real headlines are not paired with made-up moves.' : 'News needs the app\'s local server.'}</p>`; return; }
+  const stocks = stockStats(), sorted = stocks.slice().sort((a, b) => b.chg - a.chg);
+  const pick = [...new Set(sorted.slice(0, 4).concat(sorted.slice(-4).reverse(), stocks.filter(s => ok(s.z)).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 2)))];
+  const status = N.ok ? `updated ${ago(N.ok)}` : N.err ? 'unreachable: ' + esc(N.err) : 'loading…';
+  const rows = pick.map(st => {
+    const items = dedupe(newsFor(st.sym, 36)).slice(0, 2);
+    const sec = st.sector && S.stats[st.sector.etf];
+    const ctx = !items.length ? `<p class="hint">${N.ok ? 'No trusted headline in the last 36 hours.' : ''} ${ok(st.chgAdj) && Math.abs(st.chgAdj) < Math.abs(st.chg) / 2 ? `Mostly a market move: ${fmtPct(st.chgAdj)} net of the market.` : sec ? `Its sector ETF moved ${fmtPct(sec.chg)}.` : ''}</p>` : '';
+    return `<div class="nrow"><button class="nr-h" data-sym="${esc(st.sym)}"><b>${esc(st.sym)}</b> ${delta(st.chg)}<span class="nm">${esc(st.name)}</span></button><div>${items.map(newsLine).join('')}${ctx}</div></div>`;
+  }).join('');
+  const mk = dedupe(marketNews(24)).slice(0, 6);
+  el.innerHTML = `<h2>News behind the moves <span class="sub">trusted outlets and SEC filings · ${status}</span></h2>
+    <p class="hint">Headlines next to the session's biggest movers. They help explain a move but do not prove its cause, and they never change the model's leans.</p>
+    <div class="ngrid"><div class="nmov">${rows || '<p class="hint">No movers yet.</p>'}</div><div class="nmkt"><h3>Market headlines</h3>${mk.length ? mk.map(newsLine).join('') : `<p class="hint">${N.ok ? 'None in the last day.' : 'Loading…'}</p>`}</div></div>`;
+}
+// The rotating cell in the ticker tape: one headline after every few stocks, a different set each refresh.
+function tapeNews(count) {
+  if (!newsEnabled() || S.source === 'demo' || !S.news.ok) return [];
+  const pool = [], cut = Date.now() - 36 * HOUR, seen = new Set();
+  for (const it of Object.values(S.news.items).sort((a, b) => b.time - a.time)) {
+    if (it.time < (it.kind === 'filing' ? Date.now() - 4 * 24 * HOUR : cut)) continue;
+    const k = normTitle(it.title).slice(0, 48); if (seen.has(k)) continue; seen.add(k);
+    const st = it.syms.length ? S.stats[it.syms[0]] : null;
+    pool.push({it, st, w: (st && ok(st.z) ? Math.min(Math.abs(st.z), 4) : it.market ? 1.5 : 0.5) + (it.kind === 'filing' ? 1 : 0) + Math.max(0, 1 - (Date.now() - it.time) / (24 * HOUR))});
+  }
+  pool.sort((a, b) => b.w - a.w);
+  const top = pool.slice(0, 40); if (!top.length) return [];
+  const start = (S.news.rot = ((S.news.rot || 0) + count) % top.length);
+  return Array.from({length: Math.min(count, top.length)}, (_, i) => top[(start + i) % top.length]);
+}
+function tapeNewsItem(n) {
+  const {it, st} = n, label = it.kind === 'filing' ? 'SEC' : it.kind === 'social' ? 'POST' : 'NEWS';
+  const head = it.title.length > 96 ? it.title.slice(0, 93) + '…' : it.title;
+  return `<a class="ti tn" href="${esc(it.url)}" target="_blank" rel="noopener" data-news="${esc(it.id)}" title="${esc(it.title)}&#10;${esc(it.source)} · ${esc(whenFull(it.time))}&#10;Click to open"><span class="tn-k ${it.kind}">${label}</span>${st ? `<b>${esc(st.sym)}</b>${delta(st.chg)}` : '<b>Market</b>'}<span class="tn-h">${esc(head)}</span><span class="tn-s">${esc(it.source)} · ${ago(it.time)}</span></a>`;
+}
+
 /* ───────── render: compact ticker ───────── */
 function tapeItem(st) { return `<button class="ti" data-sym="${esc(st.sym)}" title="${esc(st.name)}${st.sector ? ' · ' + esc(st.sector.name) : ''}"><b>${esc(st.sym.replace('^', ''))}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}</button>`; }
 function chipHtml(st) { return `<button class="chip" data-sym="${esc(st.sym)}" style="${heatStyle(st.chg)}" title="${esc(st.name)} · ${fmtP(st.price)}"><b>${esc(st.sym)}</b><span class="d">${fmtPct(st.chg)}</span></button>`; }
@@ -960,7 +1253,8 @@ function renderTicker() {
   const el = $('#t-status'); el.className = 'status ' + ms.key; el.innerHTML = statusHtml(ms);
   $('#t-idx').innerHTML = INDICES.map(([sym, name]) => { const st = S.stats[sym]; return st ? `<button data-sym="${esc(sym)}"><span class="n">${esc(name)}</span><span class="num">${fmtP(st.price)}</span> ${delta(st.chg)}</button>` : ''; }).join('');
   $('#t-meta').innerHTML = sourceBadge(true);
-  const items = stocks.map(tapeItem).join('');
+  const EVERY = 9, news = tapeNews(Math.floor(stocks.length / EVERY));   // a headline after every 9 stocks
+  const items = stocks.map((st, i) => tapeItem(st) + ((i + 1) % EVERY === 0 && news[(i + 1) / EVERY - 1] ? tapeNewsItem(news[(i + 1) / EVERY - 1]) : '')).join('');
   const track = $('#tape-track');
   track.innerHTML = items + `<span class="dup" aria-hidden="true" style="display:contents">${items}</span>`;
   const half = track.scrollWidth / 2;
@@ -1000,7 +1294,7 @@ function trackLine() {
 function predCard(st) {
   const pr = S.pred[st.sym]; if (!pr) return '';
   const label = pr.dir > 0 ? 'Leans up next session' : pr.dir < 0 ? 'Leans down next session' : 'No clear edge';
-  return `<article class="pred"><div class="pred-h" data-sym="${esc(st.sym)}"><span class="sym">${esc(st.sym)}</span><span class="nm">${esc(st.name)}${st.sector ? ' · ' + esc(st.sector.name) : ''}</span><span class="mv">${fmtP(st.price)} ${delta(st.chg)}</span></div>${callHtml(pr, label, pr.band)}${argsHtml(pr)}</article>`;
+  return `<article class="pred"><div class="pred-h" data-sym="${esc(st.sym)}"><span class="sym">${esc(st.sym)}</span><span class="nm">${esc(st.name)}${st.sector ? ' · ' + esc(st.sector.name) : ''}</span><span class="mv">${fmtP(st.price)} ${delta(st.chg)}</span></div>${callHtml(pr, label, pr.band)}${argsHtml(pr)}${newsCheckHtml(st.sym, pr)}</article>`;
 }
 function renderAnalysis() {
   const ms = marketState(), stocks = stockStats(), sess = sessionLabel();
@@ -1063,10 +1357,11 @@ function renderAnalysis() {
   $('#a-heat').innerHTML = `<h2>All watched stocks by sector <span class="sub">${sess}</span><span class="sp-r legend"><span>−3%</span><span class="ramp">${[-0.03, -0.015, 0, 0.015, 0.03].map(v => `<i style="background:color-mix(in oklab,var(--${v >= 0 ? 'up' : 'down'}) ${Math.round(Math.abs(v) / 0.03 * 62)}%,var(--surface2))"></i>`).join('')}</span><span>+3%</span></span></h2>
     <div class="heat">${SECTORS.map(sec => { const mem = stocks.filter(s => s.sector === sec).sort((a, b) => b.chg - a.chg), e = S.stats[sec.etf]; return `<div class="hg"><h3>${esc(sec.name)} ${e ? pctSpan(e.chg) : ''}</h3><div class="hc">${mem.map(chipHtml).join('')}</div></div>`; }).join('')}</div>`;
 
+  renderNewsCard();
   renderOutlook();
   renderScore();
   renderFull();
-  $('#a-foot').innerHTML = `Prices: Yahoo Finance (unofficial feed, may be delayed; index and ETF data included). Statistics are computed in this window from one year of daily closes: typical day = 30-session standard deviation of daily returns, RSI = 14-day Wilder, beta = 60 sessions vs the S&amp;P 500. Sector performance uses the SPDR sector ETFs. The sector outlook ranks those ETFs against the S&amp;P 500 using relative strength over 1, 3, 6 and 12 months, a 2-year reversal measure from weekly closes, trend, breadth, and volatility. The "lean" is a weighted blend of six simple price signals (trend, one-month momentum, RSI, size of latest move, sector and market backdrop), shown as a rough score and never as a guarantee. The scorecard compares each recorded lean with the next session's close and is kept only in this browser. <b>Nothing here is investment advice.</b>`;
+  $('#a-foot').innerHTML = `Prices: Yahoo Finance (unofficial feed, may be delayed; index and ETF data included). Statistics are computed in this window from one year of daily closes: typical day = 30-session standard deviation of daily returns, RSI = 14-day Wilder, beta = 60 sessions vs the S&amp;P 500. Sector performance uses the SPDR sector ETFs. The sector outlook ranks those ETFs against the S&amp;P 500 using relative strength over 1, 3, 6 and 12 months, a 2-year reversal measure from weekly closes, trend, breadth, and volatility. The "lean" is a weighted blend of six simple price signals (trend, one-month momentum, RSI, size of latest move, sector and market backdrop), shown as a rough score and never as a guarantee. The scorecard compares each recorded lean with the next session's close and is kept only in this browser. News: Google News search results limited to ${NEWS_OUTLETS.length} outlets (${NEWS_OUTLETS.join(', ')}), 8-K filings from SEC EDGAR, and posts from company accounts on Bluesky whose handle is the company's own domain. Headlines are matched to stocks by company name, so a few will be off. The headline "wording" check is a crude keyword count, and news never feeds the lean or the scorecard. <b>Nothing here is investment advice.</b>`;
 }
 function renderOutlook() {
   const o = S.outlook, el = $('#a-outlook');
@@ -1177,10 +1472,11 @@ function renderDetail() {
         ${stat('50-day average', fmtP(st.ma50))}${stat('200-day average', fmtP(st.ma200))}${stat('52-week range', `${fmtP(st.lo52)} – ${fmtP(st.hi52)}`)}${stat('Off 52-week high', fmtPct(st.offHigh, 1))}${stat('Streak', st.streak ? Math.abs(st.streak) + (st.streak > 0 ? ' up' : ' down') + ' session' + (Math.abs(st.streak) > 1 ? 's' : '') : '–')}
       </div></div>
       <div>${pr ? `<h2 style="font-size:13.500px;margin:0 0 2px">Predicted next move</h2>${callHtml(pr, label, pr.band)}
-        <p class="hint" style="margin:0 0 6px">Typical one-week range: ${fmtP(pr.band.wlo)} to ${fmtP(pr.band.whi)}.</p>${argsHtml(pr).replace('class="args"', 'class="args" style="grid-template-columns:1fr"')}
+        <p class="hint" style="margin:0 0 6px">Typical one-week range: ${fmtP(pr.band.wlo)} to ${fmtP(pr.band.whi)}.</p>${argsHtml(pr).replace('class="args"', 'class="args" style="grid-template-columns:1fr"')}${newsCheckHtml(sym, pr)}
         <table class="sig"><thead><tr><th>Signal</th><th class="l">Reading</th><th class="l" title="Left = bearish, right = bullish">Bearish · Bullish</th></tr></thead><tbody>${pr.signals.map(s => `<tr style="cursor:default"><td>${esc(s.name)}</td><td class="l muted">${esc(s.reading)}</td><td class="l"><span class="mb" role="img" aria-label="${s.score > 0.05 ? 'bullish' : s.score < -0.05 ? 'bearish' : 'neutral'}">${Math.abs(s.score) > 0.02 ? `<i class="${s.score > 0 ? 'u' : 'dn'}" style="width:${(Math.abs(s.score) * 50).toFixed(0)}%"></i>` : ''}</span></td></tr>`).join('')}</tbody></table>` : `<p class="hint">${st.kind === 'index' ? 'Index values are shown for context. Per-stock reads are available for stocks and sector ETFs.' : 'No read yet: price history has not loaded.'}</p>`}
-      </div></div>`;
+      </div></div>${detailNewsHtml(sym)}`;
   modal.hidden = false;
+  if (NEWS_RE[sym] && !S.news.busy) setTimeout(newsPump, 0);
   drawChart($('#chart'), st);
 }
 function drawChart(el, st) {
@@ -1283,7 +1579,7 @@ function render() {
 
 /* ───────── events ───────── */
 document.addEventListener('click', ev => {
-  if (S.eatClick) { S.eatClick = false; return; }   // this click was a throw or the end of a window drag
+  if (S.eatClick) { S.eatClick = false; ev.preventDefault(); return; }   // this click was a throw or the end of a window drag
   const act = ev.target.closest('[data-act]');
   if (act) {
     const a = act.dataset.act;
@@ -1312,10 +1608,11 @@ document.addEventListener('keydown', ev => {
 let rz = 0;
 addEventListener('resize', () => { if (S.force === 'ticker' && !isBig()) S.force = null; if (S.force === 'analysis' && isBig()) S.force = null; applyMode(); clearTimeout(rz); rz = setTimeout(() => { if (S.selected && currentMode() === 'analysis') renderDetail(); }, 150); });
 document.addEventListener('fullscreenchange', () => { S.force = null; applyMode(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.nextAt && Date.now() > S.nextAt) refresh(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.nextAt && Date.now() > S.nextAt) refresh(); else if (!document.hidden) newsPump(); });
 // tells the local server this window is still open, so it can shut itself down after the window closes
 if (location.protocol !== 'file:' && !PARAMS.get('api')) setInterval(() => { fetch(API + '/ping', {cache: 'no-store'}).catch(() => {}); }, 20000);
 
+{ const n = newsLoad(); if (n) { S.news.items = n.items || {}; S.news.at = n.at || {}; S.news.ok = Math.max(0, ...Object.values(S.news.at)); } }   // headlines from the last session, until fresh ones arrive
 applyMode();
 refresh();
 </script>
