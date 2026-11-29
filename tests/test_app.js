@@ -54,6 +54,11 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     await hp.evaluate(() => document.querySelector('#tape-track .ti[data-sym="MSFT"]').click()); await sleep(500);
     check('in the taller ticker, tape stocks still open their detail', await hp.evaluate(() => document.body.className === 'mode-analysis' && S.selected === 'MSFT'));
     check('analysis header has minimize and close in the host', await hp.locator('.a-head [data-act="minimize"]').isVisible() && await hp.locator('.a-head [data-act="quit"]').isVisible());
+    await hp.evaluate(() => { S.selected = null; renderDetail(); }); await hp.locator('#analysis [data-act="collapse"]').click(); await sleep(500);
+    await hp.locator('#ticker [data-act="expand"]').click(); await sleep(600);
+    const fsOn = await hp.evaluate(() => !!document.fullscreenElement);
+    await hp.keyboard.press('Escape'); await sleep(600);
+    check('Esc leaves full screen in the host window', fsOn && await hp.evaluate(() => !document.fullscreenElement && document.body.className === 'mode-ticker'));
     await hp.close();
 
     // ── full analysis (demo data)
