@@ -1124,7 +1124,8 @@ async function newsPump() {
         N.at[job.k] = Date.now(); N.ok = Date.now(); N.err = '';
       } catch (e) {
         N.at[job.k] = Date.now() - (/^(g\d|market)/.test(job.k) ? 15 * 60e3 : 0);   // headlines retry within the hour, the rest on their normal schedule
-        N.err = (job.k.startsWith('sec') ? 'SEC filings: ' : job.k.startsWith('bsky') ? 'Bluesky: ' : 'headlines: ') + (e && e.message || e);
+        N.err = /HTTP 404/.test(e && e.message) ? 'the server that is running predates news. Close Ticker, wait three minutes (or end PowerShell in Task Manager), then reopen it'
+          : (job.k.startsWith('sec') ? 'SEC filings: ' : job.k.startsWith('bsky') ? 'Bluesky: ' : 'headlines: ') + (e && e.message || e);
         if (headline && !N.ok) { newsRender(job.k); break; }   // headline feed unreachable: try again later
       }
       if (n % 3 === 2 || job.k.startsWith('deep') || !newsJobs().length) { newsSave(); newsRender(job.k); }
