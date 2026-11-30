@@ -36,6 +36,7 @@ The server listens on `http://localhost:17872` (your machine only; it moves to t
 | Click the thin bar, click the ↕ button, or press `T` (Windows window) | Throw the window to the top or bottom edge of the screen |
 | Make the window 30 px tall | The thin bar: one row of prices plus the window buttons |
 | Make the small window taller | A heat board of every stock appears under the tape |
+| Click **Watchlist** or press `W` (analysis view) | The watchlist editor: add or remove stocks |
 
 The window picks its form from its size, so resizing it by hand works too. Prices refresh every minute while the market is open and every ten minutes when it is closed.
 
@@ -80,7 +81,15 @@ Add `?demo` to the address to force demo mode.
 
 ## Change the watchlist
 
-Open `index.html` in a text editor and edit the `WATCHLIST` block near the top of the script. Each line is a sector followed by `SYMBOL Name` pairs separated by `|`. Use Yahoo's symbols (for example `BRK-B`). Save and reload.
+In the analysis view, click **Watchlist** (or press `W`). To add a stock, type its symbol, choose its sector, and click **Add**. The app checks the symbol against the price feed first, so a symbol with no prices is refused, and it fills in the company name if you leave it empty. Click the × on any stock to remove it. **Save and reload** applies the changes, and **Restore the built-in list** undoes all of them.
+
+- Use Yahoo's symbols. `BRK.B` is accepted and stored as `BRK-B`.
+- The sector you choose decides where the stock is grouped and which sector fund it is compared with. The feed does not report sectors, so the app cannot choose it for you.
+- Stocks can only be added while prices are live. Removing works at any time.
+- The list holds between 5 and 150 stocks. It is kept in this browser's storage on your machine, for the address the app runs on (normally `localhost:17872`). Another browser, another computer, or a different port starts from the built-in list.
+- The scorecard keeps the results it already has when the list changes.
+
+The built-in list is the `WATCHLIST` block near the top of the script in `index.html`. Each line is a sector followed by `SYMBOL Name` pairs separated by `|`. Edit it only if you want to change what a fresh browser starts with.
 
 ## Files
 

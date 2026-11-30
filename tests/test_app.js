@@ -139,6 +139,40 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     await p2.evaluate(() => document.querySelector('#tape-track .ti[data-sym="MSFT"]').click()); await sleep(600);
     check('clicking a tape symbol expands to its detail', await p2.evaluate(() => document.body.className === 'mode-analysis' && S.selected === 'MSFT' && !document.querySelector('#modal').hidden));
 
+    // ── watchlist editor: add and remove stocks from the interface, kept between sessions
+    const wl = await open(LIVE, 1600, 900);
+    const boot = async () => { await wl.waitForSelector('#boot', { state: 'detached', timeout: 20000 }); await wl.waitForFunction(() => S.source === 'live' && Object.keys(S.stats).length > 20); await sleep(300); };
+    const msg = () => wl.locator('#wl-msg').innerText();
+    const add = async (sym, sec, text) => { await wl.fill('#wl-sym', sym); await wl.selectOption('#wl-sec', sec); await wl.locator('#wl-addbtn').click(); await wl.waitForFunction(t => new RegExp(t).test(document.querySelector('#wl-msg').textContent), text); };
+    const base = await wl.evaluate(() => UNIVERSE.length);
+    await wl.locator('[data-act="wl-open"]').click();
+    check('watchlist button opens the editor with every stock listed', await wl.locator('#sheet .wl-chip[data-w]').count() === base && base >= 60 && (await wl.locator('#wl-count').innerText()).startsWith(base + ' stocks'));
+    await add('msft', 'tech', 'already on the list');
+    await wl.fill('#wl-sym', 'ZZZZ'); await wl.selectOption('#wl-sec', ''); await wl.locator('#wl-addbtn').click();
+    const noSector = await msg();
+    await wl.locator('[data-act="wl-remove"][data-w="PLTR"]').click();
+    await add('PLTR', 'tech', 'Could not get a price for PLTR');     // the mock feed has no PLTR, like a symbol Yahoo does not list
+    check('a duplicate, a missing sector and a symbol with no prices are refused', /Choose the sector/.test(noSector) && await wl.locator('#sheet span.wl-chip[data-w="PLTR"]').count() === 0 && await wl.locator('#sheet span.wl-chip[data-w="ZZZZ"]').count() === 0);
+    await add('uber', 'ind', 'Added UBER \\(UBER Inc\\) to Industrials');
+    await wl.locator('[data-act="wl-remove"][data-w="AAPL"]').click();
+    check('staged changes show in the editor before saving', await wl.locator('#sheet span.wl-chip.mine[data-w="UBER"]').count() === 1 && await wl.locator('#wl-gone [data-w="AAPL"]').count() === 1 && /unsaved changes/.test(await wl.locator('#wl-count').innerText()) && await wl.evaluate(() => localStorage.getItem('ticker-watchlist-v1')) === null);
+    await wl.locator('[data-act="wl-save"]').click(); await boot();
+    const after = await wl.evaluate(() => ({ n: UNIVERSE.length, uber: !!S.stats.UBER && S.stats.UBER.sector.id === 'ind' && S.stats.UBER.name === 'UBER Inc', lean: !!S.pred.UBER, aapl: UNIVERSE.some(u => u.sym === 'AAPL') || !!S.stats.AAPL, pltr: UNIVERSE.some(u => u.sym === 'PLTR'),
+      row: !!document.querySelector('.full tr[data-sym="UBER"]'), heat: !!document.querySelector('#a-heat .chip[data-sym="UBER"]'), noRow: !document.querySelector('.full tr[data-sym="AAPL"]'), scored: !!(Object.values(scoreLoad().open)[0] || { r: {} }).r.UBER }));
+    check('saving applies the list: the added stock is tracked with a lean, the removed ones are gone', after.n === base - 1 && after.uber && after.lean && !after.aapl && !after.pltr && after.row && after.heat && after.noRow && after.scored, after);
+    await wl.reload(); await boot();
+    check('the edited list survives a reload', await wl.evaluate(() => UNIVERSE.some(u => u.sym === 'UBER') && !UNIVERSE.some(u => u.sym === 'AAPL')) && await wl.evaluate(() => UNIVERSE.length) === base - 1);
+    await wl.keyboard.press('w'); await wl.locator('[data-act="wl-remove"][data-w="MSFT"]').click(); await wl.keyboard.press('f'); await wl.keyboard.press('Escape');
+    check('W opens the editor, and Esc closes it without saving or triggering other shortcuts', await wl.locator('#modal').isHidden() && await wl.evaluate(() => document.body.className === 'mode-analysis' && !document.fullscreenElement && UNIVERSE.some(u => u.sym === 'MSFT') && !/MSFT/.test(localStorage.getItem('ticker-watchlist-v1'))));
+    await wl.keyboard.press('w'); await wl.locator('[data-act="wl-reset"]').click(); await wl.locator('[data-act="wl-save"]').click(); await boot();
+    check('restoring the built-in list brings every stock back', await wl.evaluate(() => UNIVERSE.length) === base && await wl.evaluate(() => UNIVERSE.some(u => u.sym === 'AAPL') && !UNIVERSE.some(u => u.sym === 'UBER') && localStorage.getItem('ticker-watchlist-v1') === null));
+    const wd = await open(DEMO, 1600, 900);
+    await wd.locator('[data-act="wl-open"]').click(); await wd.fill('#wl-sym', 'UBER'); await wd.selectOption('#wl-sec', 'ind'); await wd.locator('#wl-addbtn').click();
+    const demoMsg = await wd.locator('#wl-msg').innerText();
+    for (let i = 0; i < 70; i++) await wd.locator('#sheet [data-act="wl-remove"]').first().click();
+    check('demo prices cannot vouch for a new symbol, and the list cannot be emptied', /only be added while prices are live/.test(demoMsg) && await wd.locator('#sheet span.wl-chip[data-w]').count() === 5 && /Keep at least 5 stocks/.test(await wd.locator('#wl-msg').innerText()));
+    await wl.close(); await wd.close();
+
     // ── history feed failing while quotes work
     const p3 = await (await browser.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
     p3.on('pageerror', e => errors.push(e.message));
