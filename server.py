@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Ticker app: tiny local server (Mac, Linux, or Windows with Python 3.8+).
 
-Serves index.html and relays price requests to Yahoo Finance, because a
-browser page is not allowed to call Yahoo directly. Standard library only.
+Serves index.html and relays price requests to Yahoo Finance, plus news from
+Google News RSS, SEC EDGAR filings and Bluesky, because a browser page is not
+allowed to call those sites directly. Standard library only.
 
     python3 server.py              start and open the app window
     python3 server.py --no-open    start without opening a window
@@ -33,6 +34,16 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 SYMBOLS_RE = re.compile(r"^[A-Za-z0-9.,^=\-]{1,300}$")
 RANGES = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y"}
 INTERVALS = {"1m", "2m", "5m", "15m", "30m", "60m", "1d", "1wk"}
+# News: only these three fixed upstreams are relayed, so the server is never an open proxy.
+NEWS_TEST = os.environ.get("TICKER_NEWS_UPSTREAM")   # tests point all three at a mock
+NEWS = {
+    "google": (NEWS_TEST + "/google?" if NEWS_TEST else "https://news.google.com/rss/search?") + "hl=en-US&gl=US&ceid=US:en&q=%s",
+    "sec": (NEWS_TEST + "/sec?" if NEWS_TEST else "https://www.sec.gov/cgi-bin/browse-edgar?") + "action=getcompany&type=8-K&dateb=&owner=include&count=10&output=atom&CIK=%s",
+    "bsky": (NEWS_TEST + "/bsky?" if NEWS_TEST else "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?") + "limit=10&filter=posts_no_replies&actor=%s",
+}
+SEC_UA = os.environ.get("TICKER_SEC_UA", "TickerApp/1.0 (personal stock watcher; github.com/klippaul/market-watcher)")
+TICKER_RE = re.compile(r"^[A-Za-z0-9.\-]{1,10}$")
+HANDLE_RE = re.compile(r"^[A-Za-z0-9.\-]{3,100}$")
 IDLE_SECONDS = 180
 last_hit = time.time()
 
@@ -62,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, "application/json", b'{"app":"ticker-app"}')
         if url.path == "/api/spark":
             return self.spark(urllib.parse.parse_qs(url.query))
+        if url.path == "/api/news":
+            return self.news(urllib.parse.parse_qs(url.query))
         self.send(404, "text/plain; charset=utf-8", b"Not found")
 
     def spark(self, q):
@@ -72,8 +85,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, "application/json", b'{"error":"bad request"}')
         target = "%s?symbols=%s&range=%s&interval=%s" % (
             UPSTREAM, urllib.parse.quote(symbols, safe=","), rng, interval)
+        self.relay(target, UA, "application/json", "application/json")
+
+    def news(self, q):
+        src = (q.get("src") or [""])[0]
+        arg = (q.get("q") or [""])[0]
+        ok = (src == "google" and 0 < len(arg) <= 1800) or \
+             (src == "sec" and TICKER_RE.match(arg)) or (src == "bsky" and HANDLE_RE.match(arg))
+        if not ok:
+            return self.send(400, "application/json", b'{"error":"bad request"}')
+        ctype = "application/json" if src == "bsky" else "application/xml; charset=utf-8"
+        self.relay(NEWS[src] % urllib.parse.quote(arg, safe=""), SEC_UA if src == "sec" else UA, "*/*", ctype)
+
+    def relay(self, target, agent, accept, ctype):
         req = urllib.request.Request(target, headers={
-            "User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"})
+            "User-Agent": agent, "Accept": accept, "Accept-Encoding": "gzip"})
         try:
             with urllib.request.urlopen(req, timeout=15) as r:
                 body, code = r.read(), r.status
@@ -88,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
         except Exception as e:  # network down, DNS failure, timeout
             return self.send(502, "application/json", json.dumps({"error": str(e)}).encode())
-        self.send(code, "application/json", body)
+        self.send(code, ctype, body)
 
 
 def already_running(port):

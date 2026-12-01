@@ -1,4 +1,5 @@
-// Mock of Yahoo's v7 spark endpoint, in the real response shape (verified against the live API).
+// Mock of Yahoo's v7 spark endpoint, in the real response shape (verified against the live API),
+// plus the three news sources (Google News RSS, SEC EDGAR 8-K atom, Bluesky author feed), also in their real shapes.
 const http = require('http');
 const regime = process.argv[3] || 'bear';
 function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -16,8 +17,39 @@ function build(sym){
   const price = +(prev*Math.exp(today)).toFixed(2); intr[23]=price;
   return {c,t,prev,intr,it,price};
 }
+const xe = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const ago = h => new Date(Date.now() - h*3600e3).toUTCString();
+const STORIES = [   // [needle in the query, title, outlet, outlet url, hours ago]
+  ['Nvidia', 'Nvidia shares jump after record data-center sales', 'Reuters', 'https://www.reuters.com', 2],
+  ['Nvidia', 'Nvidia faces antitrust probe over chip bundling', 'Bloomberg.com', 'https://www.bloomberg.com', 5],
+  ['Nvidia', 'Nvidia upgraded at two banks on strong demand', 'CNBC', 'https://www.cnbc.com', 9],
+  ['Nvidia', '10 reasons to buy Nvidia stock right now', 'The Motley Fool', 'https://www.fool.com', 1],
+  ['Apple', 'Apple wins approval for new App Store terms in Europe', 'CNBC', 'https://www.cnbc.com', 3],
+  ['Microsoft', 'Microsoft cuts cloud forecast as growth slows', 'WSJ', 'https://www.wsj.com', 4],
+  ['Tesla', 'Tesla recalls 200,000 vehicles over software flaw', 'AP News', 'https://apnews.com', 6],
+  ['"Wall Street"', 'Wall Street rallies as Fed signals a pause', 'Reuters', 'https://www.reuters.com', 1],
+  ['"Wall Street"', 'Stocks slip as bond yields climb', 'MarketWatch', 'https://www.marketwatch.com', 7],
+];
+function rss(q){
+  const items = STORIES.filter(s => q.includes(s[0])).map(s => [s[1], s[2], s[3], s[4]]);
+  if (/when:30d/.test(q) && q.includes('Nvidia')) for (let d=1; d<=30; d++) items.push([`Nvidia stock moves on day ${d} news`, 'Reuters', 'https://www.reuters.com', d*24 - 3]);
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Google News</title>` +
+    items.map((it,i) => `<item><title>${xe(it[0] + ' - ' + it[1])}</title><link>https://news.google.com/rss/articles/mock${i}</link><guid isPermaLink="false">mock${i}</guid><pubDate>${ago(it[3])}</pubDate><description>x</description><source url="${it[2]}">${xe(it[1])}</source></item>`).join('') + `</channel></rss>`;
+}
+const atom = sym => `<?xml version="1.0" encoding="ISO-8859-1" ?><feed xmlns="http://www.w3.org/2005/Atom"><title>${sym}</title>` +
+  `<entry><category label="form type" scheme="https://www.sec.gov/" term="8-K"/><content type="text/xml"><accession-number>0000-26-${sym}1</accession-number><filing-date>2026-11-20</filing-date><filing-type>8-K</filing-type><items-desc>items 2.02 and 9.01</items-desc></content><link rel="alternate" type="text/html" href="https://www.sec.gov/Archives/edgar/data/1/${sym}1-index.htm"/><title>8-K  - Current report</title><updated>${new Date(Date.now()-26*3600e3).toISOString()}</updated></entry>` +
+  `<entry><category label="form type" scheme="https://www.sec.gov/" term="8-K"/><content type="text/xml"><accession-number>0000-26-${sym}2</accession-number><items-desc>items 5.02 and 9.01</items-desc></content><link rel="alternate" type="text/html" href="https://www.sec.gov/Archives/edgar/data/1/${sym}2-index.htm"/><title>8-K  - Current report</title><updated>${new Date(Date.now()-5*86400e3).toISOString()}</updated></entry></feed>`;
+const bsky = actor => JSON.stringify({feed: [
+  {post: {uri: `at://did:plc:x/app.bsky.feed.post/${actor}1`, author: {handle: actor}, record: {text: 'Our new product launches today.', createdAt: new Date(Date.now()-3*3600e3).toISOString()}, indexedAt: new Date().toISOString()}},
+  {post: {uri: `at://did:plc:y/app.bsky.feed.post/zzz`, author: {handle: 'someone.else'}, record: {text: 'A repost that should be skipped', createdAt: new Date().toISOString()}}, reason: {$type: 'app.bsky.feed.defs#reasonRepost'}},
+]});
 http.createServer((req,res)=>{
-  const u = new URL(req.url,'http://x'); const syms = (u.searchParams.get('symbols')||'').split(',').filter(Boolean);
+  const u = new URL(req.url,'http://x');
+  const q = u.searchParams.get('q') || '';
+  if (u.pathname === '/google') { res.setHeader('content-type','application/xml; charset=utf-8'); return res.end(rss(q)); }
+  if (u.pathname === '/sec') { res.setHeader('content-type','application/atom+xml'); return res.end(atom(u.searchParams.get('CIK'))); }
+  if (u.pathname === '/bsky') { res.setHeader('content-type','application/json'); return res.end(bsky(u.searchParams.get('actor'))); }
+  const syms = (u.searchParams.get('symbols')||'').split(',').filter(Boolean);
   const range = u.searchParams.get('range');
   res.setHeader('content-type','application/json');
   if (!/Mozilla/.test(req.headers['user-agent']||'')) { res.statusCode=429; return res.end('Too Many Requests'); }
