@@ -205,6 +205,24 @@ td .sym{font-weight:650} td .nm{display:block;font-size:11px;color:var(--muted);
 .sc-h{margin-top:12px}
 .track{margin:0 0 6px;font-size:11.5px;color:var(--ink2)} .track a{color:inherit}
 @media (max-width:900px){ .sc-grid{grid-template-columns:1fr} }
+/* watchlist editor */
+.wl-add{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:10px 0 0}
+.wl-add label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted)} .wl-add label.grow{flex:1;min-width:180px}
+.wl-add input,.wl-add select{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--border);border-radius:6px;height:28px;padding:0 8px;min-width:0}
+.wl-add input:focus-visible,.wl-add select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#wl-sym{width:104px;text-transform:uppercase} .wl-add .icon-btn,.wl-foot .icon-btn{height:28px;padding:0 12px}
+.wl-msg{min-height:18px;margin:6px 0 0;font-size:12px;color:var(--ink2)} .wl-msg.bad{color:var(--down-ink)}
+.wl-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px 22px;margin-top:8px}
+.wl-g h3{margin:0 0 5px;font-size:12px;font-weight:600} .wl-g h3 span{font-weight:400;color:var(--muted);margin-left:4px}
+.wl-c{display:flex;flex-wrap:wrap;gap:5px}
+.wl-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:2px 3px 2px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface2);font-size:12px}
+.wl-chip .n{color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
+.wl-chip.mine{border-color:color-mix(in srgb,var(--accent) 60%,transparent)}
+.wl-chip button{width:20px;height:20px;border-radius:5px;color:var(--muted);font-size:15px;line-height:1;flex:none} .wl-chip button:hover{background:var(--down);color:#fff}
+button.wl-chip{padding:2px 8px;background:none;color:var(--ink2)} button.wl-chip i{font-style:normal;color:var(--muted);font-size:11px} button.wl-chip:hover{background:var(--surface2);color:var(--ink)}
+.wl-none{font-size:12px;color:var(--muted)}
+.wl-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:12px;border-top:1px solid var(--grid)} .wl-foot .sp{flex:1}
+.wl-foot .go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600} .wl-foot .go:disabled{opacity:.45;cursor:default}
 .heat{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px 16px}
 .heat .hg h3{margin:0 0 5px;font-size:12px;font-weight:600;display:flex;gap:8px;align-items:baseline} .heat .hg h3 span{font-weight:400;font-size:11.5px}
 .heat .hc{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:4px}
@@ -277,6 +295,7 @@ td .sym{font-weight:650} td .nm{display:block;font-size:11px;color:var(--muted);
     <div class="a-tools">
       <span id="a-src"></span>
       <button class="icon-btn" data-act="refresh" title="Refresh now (R)"><svg viewBox="0 0 16 16"><path d="M13.500 8a5.500 5.500 0 1 1-1.600-3.900M13.500 2v3h-3"/></svg>Refresh</button>
+      <button class="icon-btn" data-act="wl-open" title="Add or remove watched stocks (W)"><svg viewBox="0 0 16 16"><path d="M2.500 4h7M2.500 8h7M2.500 12h4.500M12.500 7v6M9.500 10h6"/></svg>Watchlist</button>
       <button class="icon-btn" data-act="collapse" title="Back to compact ticker (Esc or F)"><svg viewBox="0 0 16 16"><path d="M14 2L9.500 6.500M9.500 2.500v4h4M2 14l4.500-4.500M6.500 13.500v-4h-4"/></svg>Compact</button>
       <span class="win"><button class="icon-btn" data-act="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 16 16"><path d="M3 8.5h10"/></svg></button><button class="icon-btn x" data-act="quit" title="Close Ticker" aria-label="Close Ticker"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span>
     </div>
@@ -304,7 +323,7 @@ td .sym{font-weight:650} td .nm{display:block;font-size:11px;color:var(--muted);
 /* ════════════════════════════════════════════════════════════════════
    Ticker — a lightweight US market watcher.
    One window, two forms: a compact ticker and a full-screen analysis view.
-   Edit the watchlist below to change what is tracked.
+   The built-in watchlist is below. The viewer can add and remove stocks with the Watchlist button.
    ════════════════════════════════════════════════════════════════════ */
 
 const SECTORS = [
@@ -337,15 +356,39 @@ re:   PLD Prologis | AMT American Tower | EQIX Equinix
 const INDICES = [['^GSPC','S&P 500'],['^DJI','Dow 30'],['^IXIC','Nasdaq'],['^RUT','Russell 2000'],['^VIX','VIX']];
 
 const SECTOR_BY_ID = Object.fromEntries(SECTORS.map(s => [s.id, s]));
-const UNIVERSE = [];
+// The built-in list above, then the viewer's own changes, made in the Watchlist editor and kept in this browser.
+const DEFAULT_STOCKS = [];
 WATCHLIST.trim().split('\n').forEach(line => {
   const i = line.indexOf(':'); const sector = SECTOR_BY_ID[line.slice(0, i).trim()];
   line.slice(i + 1).split('|').forEach(item => {
     const t = item.trim(); if (!t || !sector) return;
     const sp = t.indexOf(' ');
-    UNIVERSE.push({sym: sp < 0 ? t : t.slice(0, sp), name: sp < 0 ? t : t.slice(sp + 1).trim(), sector});
+    DEFAULT_STOCKS.push({sym: sp < 0 ? t : t.slice(0, sp), name: sp < 0 ? t : t.slice(sp + 1).trim(), sector});
   });
 });
+const WATCH_KEY = 'ticker-watchlist-v1', WATCH_MIN = 5, WATCH_MAX = 150;
+const RESERVED = new Set([...INDICES.map(i => i[0]), ...SECTORS.map(s => s.etf)]);
+const cleanSym = v => String(v || '').trim().toUpperCase().replace(/\./g, '-');     // Yahoo writes BRK.B as BRK-B
+const validSym = v => /^[A-Z][A-Z0-9-]{0,9}$/.test(v) && !RESERVED.has(v);
+function loadWatchEdits() {
+  const out = {add: [], remove: []};
+  try {
+    const w = JSON.parse(localStorage.getItem(WATCH_KEY) || 'null');
+    if (w && w.v === 1) {
+      (Array.isArray(w.remove) ? w.remove : []).forEach(x => { if (typeof x === 'string') out.remove.push(x); });
+      (Array.isArray(w.add) ? w.add : []).forEach(a => { if (Array.isArray(a) && validSym(a[0]) && SECTOR_BY_ID[a[2]]) out.add.push({sym: a[0], name: String(a[1] || a[0]).slice(0, 60), sector: SECTOR_BY_ID[a[2]], custom: true}); });
+    }
+  } catch (e) { /* storage blocked or unreadable: use the built-in list */ }
+  return out;
+}
+function applyWatchEdits(edits) {   // the resulting list, grouped by sector in the built-in order
+  const gone = new Set(edits.remove), seen = new Set(), list = [];
+  const pool = DEFAULT_STOCKS.filter(u => !gone.has(u.sym)).concat(edits.add);
+  SECTORS.forEach(sec => pool.forEach(u => { if (u.sector === sec && !seen.has(u.sym)) { seen.add(u.sym); list.push(u); } }));
+  return list;
+}
+const WATCH_EDITS = loadWatchEdits();
+const UNIVERSE = applyWatchEdits(WATCH_EDITS);
 const INFO = {};
 UNIVERSE.forEach(u => INFO[u.sym] = {name:u.name, sector:u.sector, kind:'stock'});
 SECTORS.forEach(s => INFO[s.etf] = {name:s.name + ' sector ETF', sector:s, kind:'etf'});
@@ -1219,6 +1262,100 @@ function drawChart(el, st) {
   hit.addEventListener('mousemove', move);
   hit.addEventListener('mouseleave', () => { xh.setAttribute('visibility', 'hidden'); tip.hidden = true; });
 }
+
+/* ───────── watchlist editor: add and remove stocks from the interface ─────────
+   Changes are staged in the sheet and applied by "Save and reload": the list is written to this browser's storage and the
+   window reloads, so every table, statistic and lean is rebuilt from the new list. A new symbol is checked against the
+   price feed before it is accepted, so nothing is tracked that has no prices. */
+S.editing = null;
+const watchSer = e => ({v: 1, add: e.add.map(a => [a.sym, a.name, a.sector.id]), remove: e.remove.slice().sort()});
+const watchDirty = e => JSON.stringify(watchSer(e)) !== JSON.stringify(watchSer(WATCH_EDITS));
+const watchOpen = () => { if (S.editing && $('#modal').hidden) S.editing = null; return !!S.editing; };
+function openWatchlist() {
+  S.selected = null;
+  S.editing = {add: WATCH_EDITS.add.slice(), remove: WATCH_EDITS.remove.slice(), msg: '', bad: false, busy: false};
+  renderWatchlist();
+  $('#wl-sym').focus();
+}
+function closeWatchlist() { S.editing = null; $('#modal').hidden = true; }
+function renderWatchlist(clear) {
+  const e = S.editing; if (!e) return;
+  const val = id => { const el = $('#' + id); return el && !clear ? el.value : ''; };
+  const keep = {sym: val('wl-sym'), sec: val('wl-sec'), name: val('wl-name')};
+  const list = applyWatchEdits(e), dirty = watchDirty(e);
+  const gone = DEFAULT_STOCKS.filter(u => e.remove.includes(u.sym) && !list.some(x => x.sym === u.sym));
+  const chip = u => `<span class="wl-chip${u.custom ? ' mine' : ''}" data-w="${esc(u.sym)}" title="${esc(u.name)}${u.custom ? ' (added by you)' : ''}"><b>${esc(u.sym)}</b><span class="n">${esc(u.name)}</span><button type="button" data-act="wl-remove" data-w="${esc(u.sym)}" aria-label="Remove ${esc(u.sym)}" title="Remove ${esc(u.sym)}">×</button></span>`;
+  $('#sheet').innerHTML = `
+    <div class="m-head"><h2>Watchlist</h2><span class="nm" id="wl-count">${list.length} stocks${dirty ? ' · unsaved changes' : ''}</span><button class="icon-btn" data-act="wl-cancel" aria-label="Close without saving" title="Close without saving (Esc)" style="margin-left:auto"><svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>
+    <p class="hint" style="margin:4px 0 0;font-size:12px;color:var(--muted)">Add or remove the stocks this window tracks. The list is kept in this browser. Saving reloads the window, so every table, statistic and lean uses the new list.</p>
+    <form class="wl-add" id="wl-form" autocomplete="off">
+      <label>Symbol<input id="wl-sym" maxlength="10" spellcheck="false" placeholder="UBER" value="${esc(keep.sym)}"></label>
+      <label>Sector<select id="wl-sec"><option value="">Choose a sector</option>${SECTORS.map(x => `<option value="${x.id}"${keep.sec === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label class="grow">Name (optional)<input id="wl-name" maxlength="60" placeholder="Filled in from the price feed if left empty" value="${esc(keep.name)}"></label>
+      <button class="icon-btn" type="submit" id="wl-addbtn"${e.busy ? ' disabled' : ''}>Add</button>
+    </form>
+    <p class="wl-msg${e.bad ? ' bad' : ''}" id="wl-msg" role="status" aria-live="polite">${esc(e.msg)}</p>
+    <div class="wl-list">${SECTORS.map(sec => { const mem = list.filter(u => u.sector === sec); return `<div class="wl-g"><h3>${esc(sec.name)}<span>${mem.length}</span></h3><div class="wl-c">${mem.map(chip).join('') || '<span class="wl-none">No stocks in this sector.</span>'}</div></div>`; }).join('')}</div>
+    ${gone.length ? `<h3 class="sc-h" style="margin-top:14px">Removed from the built-in list</h3><div class="wl-c" id="wl-gone">${gone.map(u => `<button type="button" class="wl-chip" data-act="wl-back" data-w="${esc(u.sym)}" title="Put ${esc(u.name)} back"><b>${esc(u.sym)}</b><i>put back</i></button>`).join('')}</div>` : ''}
+    <div class="wl-foot"><button type="button" class="icon-btn" data-act="wl-reset" title="Undo every change and go back to the list that ships with the app">Restore the built-in list</button><span class="sp"></span><button type="button" class="icon-btn" data-act="wl-cancel">Cancel</button><button type="button" class="icon-btn go" data-act="wl-save"${dirty ? '' : ' disabled'}>Save and reload</button></div>`;
+  $('#modal').hidden = false;
+}
+function watchSay(msg, bad, clear) { const e = S.editing; if (!e) return; e.msg = msg; e.bad = !!bad; renderWatchlist(clear); }
+async function watchAdd() {
+  const e = S.editing; if (!e || e.busy) return;
+  const sym = cleanSym($('#wl-sym').value), sector = SECTOR_BY_ID[$('#wl-sec').value], typed = $('#wl-name').value.trim();
+  const list = applyWatchEdits(e);
+  if (!sym) return watchSay('Type a ticker symbol first.', true);
+  if (RESERVED.has(sym)) return watchSay(`${sym} is already tracked as an index or a sector fund.`, true);
+  if (!validSym(sym)) return watchSay('That does not look like a US ticker symbol. Use Yahoo\'s form, for example BRK-B.', true);
+  if (list.some(u => u.sym === sym)) return watchSay(`${sym} is already on the list.`, true);
+  if (!sector) return watchSay('Choose the sector this stock belongs to. It decides where the stock is grouped and which sector it is compared with.', true);
+  if (list.length >= WATCH_MAX) return watchSay(`The list is full at ${WATCH_MAX} stocks. Remove one first.`, true);
+  if (FORCE_DEMO) return watchSay('Stocks can only be added while prices are live, because each symbol is checked against the price feed first.', true);
+  e.busy = true; watchSay(`Checking ${sym} with the price feed…`);
+  let meta = null;
+  try { const hit = (await fetchSpark([sym], '1d', '5m')).find(x => x.symbol === sym && (ok(x.meta.regularMarketPrice) || x.c.length)); meta = hit ? hit.meta : null; } catch (err) { /* reported below */ }
+  if (S.editing !== e) return;                                   // the editor was closed while the check ran
+  e.busy = false;
+  if (!meta) return watchSay(`Could not get a price for ${sym}. Either Yahoo does not list that symbol, or the price feed cannot be reached right now.`, true);
+  if (/^(CRYPTOCURRENCY|CURRENCY|FUTURE|INDEX|OPTION)$/.test(meta.instrumentType || '')) return watchSay(`${sym} is not a stock or a fund, so it cannot be added.`, true);
+  const name = String(typed || meta.shortName || meta.longName || sym).slice(0, 60);
+  e.add = e.add.filter(a => a.sym !== sym).concat([{sym, name, sector, custom: true}]);
+  watchSay(`Added ${sym} (${name}) to ${sector.name}. Save to start tracking it.`, false, true);
+  $('#wl-sym').focus();
+}
+function watchRemove(sym) {
+  const e = S.editing; if (!e) return;
+  if (applyWatchEdits(e).length <= WATCH_MIN) return watchSay(`Keep at least ${WATCH_MIN} stocks, so the market statistics still mean something.`, true);
+  if (e.add.some(a => a.sym === sym)) e.add = e.add.filter(a => a.sym !== sym);
+  else if (!e.remove.includes(sym)) e.remove.push(sym);
+  watchSay(`Removed ${sym}.`);
+}
+function watchSave() {
+  const e = S.editing; if (!e || !watchDirty(e)) return;
+  try { if (e.add.length || e.remove.length) localStorage.setItem(WATCH_KEY, JSON.stringify(watchSer(e))); else localStorage.removeItem(WATCH_KEY); }
+  catch (err) { return watchSay('This browser would not store the list (its storage is blocked or full), so nothing was changed.', true); }
+  location.reload();
+}
+// The editor handles its own clicks and keys first, so the shortcuts and click targets underneath stay out of the way.
+document.addEventListener('click', ev => {
+  const act = ev.target.closest('[data-act^="wl-"]'), a = act && act.dataset.act, e = S.editing;
+  if (a === 'wl-open') { ev.stopPropagation(); openWatchlist(); return; }
+  if (!watchOpen()) return;
+  if (ev.target.id === 'modal') { ev.stopPropagation(); if (!watchDirty(e)) closeWatchlist(); return; }   // a stray click does not throw away unsaved changes
+  if (!a) return;
+  ev.stopPropagation();
+  if (a === 'wl-cancel') closeWatchlist();
+  else if (a === 'wl-remove') watchRemove(act.dataset.w);
+  else if (a === 'wl-back') { e.remove = e.remove.filter(x => x !== act.dataset.w); watchSay(`Put ${act.dataset.w} back.`); }
+  else if (a === 'wl-reset') { e.add = []; e.remove = []; watchSay('Back to the built-in list. Save to apply it.'); }
+  else if (a === 'wl-save') watchSave();
+}, true);
+document.addEventListener('submit', ev => { if (ev.target.id === 'wl-form') { ev.preventDefault(); watchAdd(); } });
+document.addEventListener('keydown', ev => {
+  if (watchOpen()) { ev.stopPropagation(); if (ev.key === 'Escape') closeWatchlist(); return; }
+  if ((ev.key === 'w' || ev.key === 'W') && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.target.closest('input,textarea,select') && currentMode() === 'analysis' && !S.selected) { ev.preventDefault(); openWatchlist(); }
+}, true);
 
 /* ───────── Windows host window (window.ps1): no native title bar, so the page draws its own controls ─────────
    Inside it, the page talks to the window through chrome.webview. In a normal browser none of this is active.

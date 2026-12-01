@@ -13,7 +13,6 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Next up
 
-- [ ] **Editable watchlist.** Add and remove symbols from the interface and keep the list between sessions, instead of editing `index.html`.
 - [ ] **Sector detail sheet.** When a sector is opened, show its short, medium, and long-term signals in a table like the per-stock one, plus its member stocks.
 - [ ] **Move alerts.** Flag a stock in the compact ticker when its move passes a chosen size (for example 2 times its typical day), with an optional desktop notification.
 - [ ] **Pre-market and after-hours prices.** Show extended-hours moves when the regular session is closed.
@@ -34,4 +33,5 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 - [x] Biggest movers, sector performance, predicted next moves with counterpoints.
 - [x] Sector outlook over short, medium, and long term.
 - [x] Fallback to saved prices, then labelled demo data, when the feed is unreachable.
+- [x] Editable watchlist: add and remove stocks from the interface, checked against the price feed and kept between sessions.
 - [x] Prediction scorecard: each session's leans are remembered in the browser and checked against the next close, overall and per signal.
