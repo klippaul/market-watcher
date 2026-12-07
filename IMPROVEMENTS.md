@@ -14,7 +14,6 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Next up
 
-- [ ] **Sector detail sheet.** When a sector is opened, show its short, medium, and long-term signals in a table like the per-stock one, plus its member stocks.
 - [ ] **Move alerts.** Flag a stock in the compact ticker when its move passes a chosen size (for example 2 times its typical day), with an optional desktop notification.
 - [ ] **Pre-market and after-hours prices.** Show extended-hours moves when the regular session is closed.
 - [ ] **Run the tests on every pull request** with a GitHub Actions workflow.
@@ -34,6 +33,7 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 - [x] Biggest movers, sector performance, predicted next moves with counterpoints.
 - [x] Sector outlook over short, medium, and long term.
 - [x] Fallback to saved prices, then labelled demo data, when the feed is unreachable.
+- [x] Sector detail sheet: a sector's sheet shows its signals for the short, medium, and long term, and its watched stocks.
 - [x] Editable watchlist: add and remove stocks from the interface, checked against the price feed and kept between sessions.
 - [x] Windows tray icon: Ticker sits in the notification area with its own icon instead of the taskbar.
 - [x] Prediction scorecard: each session's leans are remembered in the browser and checked against the next close, overall and per signal.

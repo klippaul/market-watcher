@@ -223,6 +223,16 @@ button.wl-chip{padding:2px 8px;background:none;color:var(--ink2)} button.wl-chip
 .wl-none{font-size:12px;color:var(--muted)}
 .wl-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:12px;border-top:1px solid var(--grid)} .wl-foot .sp{flex:1}
 .wl-foot .go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600} .wl-foot .go:disabled{opacity:.45;cursor:default}
+/* sector sheet: the outlook and member stocks added below a sector's chart */
+.sec-x{margin-top:16px;padding-top:14px;border-top:1px solid var(--grid)}
+.sec-x h2{margin:0 0 2px;font-size:13.5px;font-weight:650;display:flex;align-items:center;gap:8px;flex-wrap:wrap} .sec-x h2.m{margin-top:18px}
+.sec-x h2 .sub{font-weight:400;color:var(--muted);font-size:11.5px}
+.sec-x .hint{font-size:11.5px;color:var(--muted);margin:0 0 6px}
+.sec-x .call{margin:0 0 4px} .sec-x .sig{margin-top:2px} .sec-x .sig tbody tr{cursor:default} .sec-x .sig tbody tr:hover{background:none}
+.sec-x .why li::marker{color:var(--muted)}
+.sec-mem{overflow-x:auto}
+@media (max-width:1100px){ .sec-x .sig{max-width:640px} }
+.m-head .nm button{color:inherit;text-decoration:underline;text-decoration-color:var(--axis);text-underline-offset:2px} .m-head .nm button:hover{color:var(--ink)}
 .heat{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px 16px}
 .heat .hg h3{margin:0 0 5px;font-size:12px;font-weight:600;display:flex;gap:8px;align-items:baseline} .heat .hg h3 span{font-weight:400;font-size:11.5px}
 .heat .hc{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:4px}
@@ -1496,15 +1506,53 @@ function renderFull() {
   const w2 = $('#a-full .tablewrap'); if (w2) w2.scrollTop = keep;
 }
 
+/* ───────── sector sheet: what a sector's detail sheet adds below its chart ─────────
+   The three-horizon outlook for that one sector, signal by signal, and the watched stocks that belong to it.
+   It only lays out what sectorOutlook() already computed, so the sheet and the Sector outlook section always agree. */
+const sectorLink = sec => S.stats[sec.etf] ? `<button data-sym="${esc(sec.etf)}" title="Open the ${esc(sec.name)} sector">${esc(sec.name)}</button>` : esc(sec.name);
+function sectorSheetHtml(st) {
+  const sec = st.sector, o = S.outlook;
+  const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  const li = a => a.map(t => `<li>${esc(t)}</li>`).join('');
+  const horizon = h => {
+    const d = o[h.id], i = d.all.findIndex(x => x.sec === sec), x = d.all[i];
+    const head = `<h3>${h.name}<span>${h.span}</span></h3>`;
+    if (!x) return `<section class="ol-h" data-h="${h.id}">${head}<p class="ol-none">No read for this sector: its price history has not loaded.</p></section>`;
+    const k = x.dir > 0 ? 'up' : x.dir < 0 ? 'down' : 'flat';
+    const label = x.dir > 0 ? 'Likely to beat the S&P 500' : x.dir < 0 ? 'Likely to trail the S&P 500' : 'No clear edge';
+    const odds = x.dir > 0 ? `${x.pUp}/${100 - x.pUp} to beat the index · ${x.conviction.toLowerCase()}` : x.dir < 0 ? `${100 - x.pUp}/${x.pUp} to trail the index · ${x.conviction.toLowerCase()}` : 'signals roughly cancel out';
+    const args = x.dir ? `<h4>Why</h4><ul class="ol-cav why">${li(x.why)}</ul>`
+      : `<h4>Case for beating the index</h4><ul class="ol-cav why">${x.bull.length ? li(x.bull) : '<li>No signal points that way.</li>'}</ul><h4>Case for trailing it</h4><ul class="ol-cav why">${x.bear.length ? li(x.bear) : '<li>No signal points that way.</li>'}</ul>`;
+    return `<section class="ol-h" data-h="${h.id}">${head}
+      <div class="call"><span class="pill ${k}"><i class="${k}">${ARW[k]}</i>${esc(label)}</span><span class="spec">speculative</span></div>
+      <p class="hint" title="A heuristic score, not a calibrated probability"><span class="sx-odds">${odds}</span> · <span class="sx-rank">ranked ${ord(i + 1)} of ${d.all.length} sectors</span></p>
+      <table class="sig"><thead><tr><th>Signal</th><th class="l">Reading</th><th class="l" title="Left of the line points to trailing the S&amp;P 500, right points to beating it">Trails · Beats</th></tr></thead><tbody>${x.signals.map(g => `<tr><td>${esc(g.name)}</td><td class="l muted">${esc(g.reading)}</td><td class="l"><span class="mb" role="img" aria-label="${g.score > 0.05 ? 'points to beating the index' : g.score < -0.05 ? 'points to trailing the index' : 'neutral'}">${Math.abs(g.score) > 0.02 ? `<i class="${g.score > 0 ? 'u' : 'dn'}" style="width:${(Math.abs(g.score) * 50).toFixed(0)}%"></i>` : ''}</span></td></tr>`).join('')}</tbody></table>
+      ${args}<h4>Counterpoints</h4><ul class="ol-cav con">${li(x.con.concat(d.caveats))}</ul></section>`;
+  };
+  const mem = stockStats().filter(u => u.sector === sec).sort((a, b) => b.chg - a.chg);
+  const up = mem.filter(u => u.chg > 0.00005).length, dn = mem.filter(u => u.chg < -0.00005).length;
+  const row = u => `<tr data-sym="${esc(u.sym)}" tabindex="0"><td><span class="sym">${esc(u.sym)}</span><span class="nm">${esc(u.name)}</span></td><td class="num">${fmtP(u.price)}</td><td class="num">${delta(u.chg)}</td><td class="num">${ok(u.z) ? (u.z >= 0 ? '+' : '−') + Math.abs(u.z).toFixed(1) + 'σ' : '–'}</td><td class="num">${pctSpan(u.ret5, 1)}</td><td class="num">${pctSpan(u.ret21, 1)}</td><td class="num">${ok(u.ret21) && ok(st.ret21) ? pctSpan(u.ret21 - st.ret21, 1) : '–'}</td><td class="num">${ok(u.rsi) ? u.rsi.toFixed(0) : '–'}</td><td class="l">${leanChip(S.pred[u.sym])}</td></tr>`;
+  return `<div class="sec-x" id="sector-x">
+    <h2>Outlook for ${esc(sec.name)} <span class="sub">versus the S&amp;P 500, over three horizons</span></h2>
+    ${o ? `<p class="hint">The same price signals as the Sector outlook section, shown one by one for this sector. "Beat" means do better than the S&amp;P 500, not rise. Speculative, and not financial advice.</p><div class="ol">${HORIZONS.map(horizon).join('')}</div>`
+        : '<p class="hint" id="sx-none">The outlook needs a year of sector price history, which has not loaded yet. It will appear on the next successful refresh.</p>'}
+    <h2 class="m">Watched stocks in this sector <span class="sub" id="sx-sum">${mem.length ? `${mem.length} watched · ${up} up, ${dn} down · average move ${fmtPct(mean(mem.map(u => u.chg)))}, against ${fmtPct(st.chg)} for the sector fund` : ''}</span></h2>
+    ${mem.length ? `<p class="hint">The sector fund (${esc(st.sym)}) holds many more companies than are watched here and weights them by size, so its move differs from this average. Click a stock for its own read.</p>
+      <div class="sec-mem"><table id="sx-mem"><thead><tr><th>Stock</th><th>Price</th><th>Change</th><th title="Size of the move in units of this stock's typical daily move">Vs. typical</th><th>5 days</th><th>1 month</th><th title="The stock's one-month return minus the sector fund's">1 month vs sector</th><th title="14-day Relative Strength Index. Above 70 is overbought, below 30 is oversold.">RSI</th><th class="l" title="Speculative model lean for the next session">Next lean</th></tr></thead><tbody>${mem.map(row).join('')}</tbody></table></div>`
+      : '<p class="hint" id="sx-nomem">No watched stocks are in this sector. Add some with the Watchlist button.</p>'}
+  </div>`;
+}
+
 /* ───────── detail sheet ───────── */
 function renderDetail() {
   const sym = S.selected, st = sym && S.stats[sym], modal = $('#modal');
   if (!st) { modal.hidden = true; return; }
+  const keepTop = S.sheetSym === sym ? modal.scrollTop : 0;   // stay put on a refresh, start at the top for another symbol
   const pr = S.pred[sym], q = S.quotes[sym];
   const stat = (l, v) => `<div><span>${l}</span><b>${v}</b></div>`;
   const label = pr ? (pr.dir > 0 ? 'Leans up next session' : pr.dir < 0 ? 'Leans down next session' : 'No clear edge') : '';
   $('#sheet').innerHTML = `
-    <div class="m-head"><h2>${esc(sym.replace('^', ''))}</h2><span class="nm">${esc(st.name)}${st.sector && st.kind === 'stock' ? ' · ' + esc(st.sector.name) : ''}</span><span class="px">${fmtP(st.price)} ${delta(st.chg)}</span><button class="icon-btn" data-act="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>
+    <div class="m-head"><h2>${esc(sym.replace('^', ''))}</h2><span class="nm">${esc(st.name)}${st.sector && st.kind === 'stock' ? ' · ' + sectorLink(st.sector) : ''}</span><span class="px">${fmtP(st.price)} ${delta(st.chg)}</span><button class="icon-btn" data-act="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>
     <div class="m-grid"><div>
       <div class="lg"><span><i style="background:var(--s1)"></i>Daily close, 1 year</span>${ok(st.ma50) ? '<span><i style="background:var(--s2)"></i>50-day average</span>' : ''}${ok(st.ma200) ? '<span><i style="background:var(--s3)"></i>200-day average</span>' : ''}</div>
       <div class="chart" id="chart"></div>
@@ -1522,6 +1570,8 @@ function renderDetail() {
   modal.hidden = false;
   if (NEWS_RE[sym] && !S.news.busy) setTimeout(newsPump, 0);
   drawChart($('#chart'), st);
+  if (st.kind === 'etf') $('#sheet').insertAdjacentHTML('beforeend', sectorSheetHtml(st));
+  modal.scrollTop = keepTop; S.sheetSym = sym;
 }
 function drawChart(el, st) {
   const c = st.series, T = st.seriesT, n = c.length;
