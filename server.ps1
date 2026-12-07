@@ -30,7 +30,14 @@ function Open-TickerWindow([string]$Url) {
   # (one string with quoted paths, because Start-Process does not quote array items containing spaces)
   $psArgs = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + (Join-Path $Root 'window.ps1') + '" -Url "' + $Url + '"'
   if ($Browser) { $psArgs += ' -Browser' }
-  Start-Process -FilePath 'powershell.exe' -ArgumentList $psArgs -WindowStyle Hidden
+  # A console host with no window keeps PowerShell out of sight and off the taskbar, even when
+  # Windows Terminal is the default terminal. The Ticker window itself then lives in the tray.
+  $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+  if (Test-Path -LiteralPath $conhost) {
+    Start-Process -FilePath $conhost -ArgumentList ('--headless powershell.exe ' + $psArgs) -WindowStyle Hidden
+  } else {
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $psArgs -WindowStyle Hidden
+  }
 }
 
 function Test-PortBusy([int]$P) {
