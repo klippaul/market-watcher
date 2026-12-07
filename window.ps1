@@ -5,6 +5,10 @@
 # native title bar. Press and drag the bar to move the window; click the thin bar to throw it to
 # the top or bottom edge of the screen. Size and position are remembered between launches.
 #
+# The window lives in the notification area (the tray, or "hidden icons") instead of the taskbar.
+# Click the tray icon to show or hide the ticker; right-click it for compact ticker, analysis view and
+# exit. Minimize hides the window to the tray. Starting Ticker again while it runs just shows the window.
+#
 # The first launch downloads Microsoft's WebView2 SDK package (about 9 MB, from nuget.org, checked
 # against a pinned SHA-256) and keeps the three files it needs under %LOCALAPPDATA%\Ticker.
 # If anything here fails, it falls back to a small Edge or Chrome app window with a normal title bar
@@ -82,10 +86,13 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace TickerApp {
   public class TickerWindow : Form {
@@ -100,6 +107,9 @@ namespace TickerApp {
     FormWindowState stateBeforeFullScreen;
     bool fullScreen;
     Timer anim;
+    readonly NotifyIcon tray;
+    readonly ToolStripMenuItem showItem;
+    readonly Timer keepAlive;
 
     public TickerWindow(string url, string dataDir) {
       this.url = url;
@@ -109,11 +119,78 @@ namespace TickerApp {
       BackColor = Color.FromArgb(26, 26, 25);
       FormBorderStyle = FormBorderStyle.Sizable;
       StartPosition = FormStartPosition.Manual;
-      Icon = MakeIcon();
+      ShowInTaskbar = false;   // the tray icon stands in for the taskbar button
+      Icon = MakeIcon(SystemInformation.IconSize.Width);
       web = new WebView2();
       web.Dock = DockStyle.Fill;
       web.DefaultBackgroundColor = BackColor;
       Controls.Add(web);
+
+      // tray icon and its menu
+      ContextMenuStrip menu = new ContextMenuStrip();
+      showItem = new ToolStripMenuItem("Show ticker", null, delegate { if (Visible) HideToTray(); else ShowFromTray(); });
+      showItem.Font = new Font(showItem.Font, FontStyle.Bold);
+      menu.Items.Add(showItem);
+      menu.Items.Add(new ToolStripMenuItem("Compact ticker", null, delegate { ShowCompact(); }));
+      menu.Items.Add(new ToolStripMenuItem("Analysis view", null, delegate { ShowAnalysis(); }));
+      menu.Items.Add(new ToolStripSeparator());
+      menu.Items.Add(new ToolStripMenuItem("Exit Ticker", null, delegate { Close(); }));
+      menu.Opening += delegate { showItem.Text = Visible ? "Hide ticker" : "Show ticker"; };
+      tray = new NotifyIcon();
+      tray.Text = "Ticker";
+      tray.Icon = MakeIcon(SystemInformation.SmallIconSize.Width);
+      tray.ContextMenuStrip = menu;
+      tray.MouseClick += (s, a) => { if (a.Button == MouseButtons.Left) { if (Visible && !IsIconic(Handle)) HideToTray(); else ShowFromTray(); } };
+      tray.Visible = true;
+
+      // While hidden, the page's own timers can be throttled, so keep the local server from idling out.
+      keepAlive = new Timer();
+      keepAlive.Interval = 60000;
+      keepAlive.Tick += delegate { if (!Visible) Ping(); };
+      keepAlive.Start();
+    }
+
+    // tray: show, hide, compact, analysis
+    void HideToTray() {
+      SaveBounds();
+      Hide();
+    }
+
+    void ShowFromTray() {
+      if (!Visible) Show();
+      if (IsIconic(Handle)) ShowWindow(Handle, 9);   // SW_RESTORE: back to normal or maximized, as it was
+      Activate();
+      try { SetForegroundWindow(Handle); } catch { }
+    }
+
+    void ShowCompact() {
+      ShowFromTray();
+      if (fullScreen) { RunScript("document.exitFullscreen()"); return; }
+      WindowState = FormWindowState.Normal;
+      if (!compactBounds.IsEmpty && IsBig()) Bounds = compactBounds;
+      RunScript("setTimeout(function () { if (typeof applyMode === 'function') applyMode(); }, 200)");
+    }
+
+    void ShowAnalysis() {
+      ShowFromTray();
+      if (!fullScreen && !IsBig()) WindowState = FormWindowState.Maximized;
+      RunScript("setTimeout(function () { if (typeof S === 'object' && S.force === 'ticker') S.force = null; if (typeof applyMode === 'function') applyMode(); }, 200)");
+    }
+
+    void RunScript(string js) {
+      try { if (web.CoreWebView2 != null) web.CoreWebView2.ExecuteScriptAsync(js); } catch { }
+    }
+
+    void Ping() {
+      try {
+        WebClient c = new WebClient();
+        c.DownloadStringCompleted += delegate { c.Dispose(); };
+        c.DownloadStringAsync(new Uri(new Uri(url), "/api/ping"));
+      } catch { }
+    }
+
+    public void ShowFromOtherInstance() {
+      if (IsHandleCreated) BeginInvoke(new MethodInvoker(ShowFromTray));
     }
 
     double DpiScale { get { try { return GetDpiForWindow(Handle) / 96.0; } catch { return DeviceDpi / 96.0; } } }
@@ -196,7 +273,11 @@ namespace TickerApp {
       core.Settings.IsPasswordAutosaveEnabled = false;
       core.WebMessageReceived += OnMessage;
       core.ContainsFullScreenElementChanged += delegate { SetFullScreen(web.CoreWebView2.ContainsFullScreenElement); };
-      core.DocumentTitleChanged += delegate { Text = web.CoreWebView2.DocumentTitle; };
+      core.DocumentTitleChanged += delegate {
+        Text = web.CoreWebView2.DocumentTitle;
+        string tip = Text.Length > 63 ? Text.Substring(0, 63) : Text;   // the tray tooltip holds 63 characters
+        try { tray.Text = tip; } catch { }
+      };
       core.NewWindowRequested += (s, a) => { a.Handled = true; OpenExternal(a.Uri); };
       core.NavigationStarting += (s, a) => {   // anything that is not the app opens in the normal browser
         if (!a.Uri.StartsWith(Origin(url), StringComparison.OrdinalIgnoreCase)) { a.Cancel = true; OpenExternal(a.Uri); }
@@ -224,7 +305,7 @@ namespace TickerApp {
           SendMessage(Handle, 0x00A1, (IntPtr)2, IntPtr.Zero); // WM_NCLBUTTONDOWN on HTCAPTION: Windows moves the window
           break;
         case "throw": Throw(); break;
-        case "minimize": WindowState = FormWindowState.Minimized; break;
+        case "minimize": HideToTray(); break;
         case "maximize": if (!fullScreen) WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; break;
         case "quit": Close(); break;
         case "compact":
@@ -296,13 +377,25 @@ namespace TickerApp {
     }
 
     protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); Remember(); SaveBounds(); }
-    protected override void OnResize(EventArgs e) { base.OnResize(e); Remember(); }
+    protected override void OnResize(EventArgs e) {
+      base.OnResize(e);
+      Remember();
+      // Minimized by Windows (Win+M, Win+Down, Show desktop): there is no taskbar button to bring it
+      // back from, so go to the tray instead.
+      if (WindowState == FormWindowState.Minimized && Visible && IsHandleCreated) BeginInvoke(new MethodInvoker(HideToTray));
+    }
     protected override void OnMove(EventArgs e) { base.OnMove(e); Remember(); }
     void Remember() {
       if (IsHandleCreated && !fullScreen && WindowState == FormWindowState.Normal && !IsBig()) compactBounds = Bounds;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e) { SaveBounds(); base.OnFormClosing(e); }
+    protected override void OnFormClosed(FormClosedEventArgs e) {
+      keepAlive.Stop();
+      tray.Visible = false;   // otherwise a dead icon stays in the tray until the mouse passes over it
+      tray.Dispose();
+      base.OnFormClosed(e);
+    }
 
     // remembered size and position
     void SaveBounds() {
@@ -322,22 +415,39 @@ namespace TickerApp {
       return Rectangle.Empty;
     }
 
-    // Taskbar icon: the same rising line as the app's favicon.
-    static Icon MakeIcon() {
-      Bitmap bmp = new Bitmap(64, 64);
+    // App icon (window, Alt+Tab and tray): a rising price line on a dark tile, ending in a bright
+    // "live" dot. The same drawing as the page's favicon. Drawn at the exact size Windows asks for,
+    // with a thicker line at tray sizes so it stays readable at 16 pixels.
+    static Icon MakeIcon(int size) {
+      if (size < 16) size = 16;
+      float k = size / 32f;
+      Bitmap bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
       using (Graphics g = Graphics.FromImage(bmp)) {
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.Clear(Color.Transparent);
+        float r = 7 * k * 2;
         using (GraphicsPath path = new GraphicsPath()) {
-          path.AddArc(0, 0, 28, 28, 180, 90); path.AddArc(35, 0, 28, 28, 270, 90);
-          path.AddArc(35, 35, 28, 28, 0, 90); path.AddArc(0, 35, 28, 28, 90, 90); path.CloseFigure();
+          float m = size - 0.5f - r;
+          path.AddArc(0, 0, r, r, 180, 90); path.AddArc(m, 0, r, r, 270, 90);
+          path.AddArc(m, m, r, r, 0, 90); path.AddArc(0, m, r, r, 90, 90); path.CloseFigure();
           using (Brush bg = new SolidBrush(Color.FromArgb(26, 26, 25))) g.FillPath(bg, path);
+          using (Pen rim = new Pen(Color.FromArgb(72, 72, 68), Math.Max(1f, k))) g.DrawPath(rim, path);   // keeps the tile visible on a dark taskbar
         }
-        using (Pen pen = new Pen(Color.FromArgb(12, 163, 12), 6)) {
+        float w = Math.Max(3.2f * k, size <= 24 ? 2.2f : 0f);
+        PointF[] pts = { new PointF(5 * k, 22 * k), new PointF(11 * k, 16 * k), new PointF(16 * k, 20 * k), new PointF(25 * k, 10 * k) };
+        using (Pen pen = new Pen(Color.FromArgb(22, 178, 22), w)) {
           pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
-          g.DrawLines(pen, new Point[] { new Point(10, 42), new Point(22, 30), new Point(32, 38), new Point(52, 16) });
+          g.DrawLines(pen, pts);
         }
+        float d = Math.Max(3.4f * k, size <= 24 ? 1.9f : 0f);
+        using (Brush dot = new SolidBrush(Color.FromArgb(74, 222, 74))) g.FillEllipse(dot, pts[3].X - d, pts[3].Y - d, d * 2, d * 2);
       }
-      return Icon.FromHandle(bmp.GetHicon());
+      IntPtr h = bmp.GetHicon();
+      Icon icon = (Icon)Icon.FromHandle(h).Clone();
+      DestroyIcon(h);
+      bmp.Dispose();
+      return icon;
     }
 
     // Win32
@@ -345,6 +455,11 @@ namespace TickerApp {
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] struct MINMAXINFO { public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; }
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
@@ -357,9 +472,16 @@ namespace TickerApp {
     public static string Run(string url, string dataDir, string loaderPath) {
       try { SetProcessDpiAwarenessContext((IntPtr)(-4)); } catch { } // per-monitor DPI aware (v2)
       if (LoadLibrary(loaderPath) == IntPtr.Zero) return "could not load " + loaderPath;
+      // One Ticker at a time: starting it again while it runs (for example from Start Ticker.cmd)
+      // brings the running window back from the tray instead of opening a second one.
+      bool first;
+      EventWaitHandle showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\TickerApp.ShowWindow", out first);
+      if (!first) { try { AllowSetForegroundWindow(-1); } catch { } showSignal.Set(); showSignal.Dispose(); return ""; }
       Application.EnableVisualStyles();
       TickerWindow w = new TickerWindow(url, dataDir);
-      Application.Run(w);
+      RegisteredWaitHandle wait = ThreadPool.RegisterWaitForSingleObject(showSignal, delegate { w.ShowFromOtherInstance(); }, null, -1, false);
+      try { Application.Run(w); }
+      finally { wait.Unregister(null); showSignal.Dispose(); }
       return w.Failed ?? "";
     }
   }
