@@ -82,6 +82,33 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     await p.locator('.full th[data-k="rsi"]').click();
     check('sorting and sector range toggle do not break the page', await p.locator('.full th.on').innerText().then(t => /RSI/.test(t)));
 
+    // ── sector detail sheet: one sector's signals over three horizons, and its watched stocks
+    await p.locator('.srow[data-sym="XLK"]').click(); await p.waitForSelector('#sector-x');
+    const sx = await p.evaluate(() => {
+      renderDetail();   // demo prices move every few seconds, so the sheet and the model are compared in one step
+      const sec = SECTORS.find(x => x.etf === 'XLK'), el = document.querySelector('#sector-x'), text = (box, q) => box.querySelector(q).textContent;
+      const hs = ['short', 'medium', 'long'].map(h => { const all = S.outlook[h].all, i = all.findIndex(x => x.sec === sec), x = all[i], box = el.querySelector(`[data-h="${h}"]`);
+        const odds = x.dir > 0 ? `${x.pUp}/${100 - x.pUp} to beat` : x.dir < 0 ? `${100 - x.pUp}/${x.pUp} to trail` : 'cancel out';
+        return { rows: x.signals.length >= 3 && box.querySelectorAll('.sig tbody tr').length === x.signals.length, odds: text(box, '.sx-odds').includes(odds), rank: text(box, '.sx-rank').startsWith('ranked ' + (i + 1)) && text(box, '.sx-rank').endsWith('of 11 sectors'), spec: !!box.querySelector('.spec'), con: box.querySelectorAll('.con li').length >= 2 }; });
+      const mem = UNIVERSE.filter(u => u.sector === sec).map(u => u.sym).sort(), shown = [...el.querySelectorAll('#sx-mem tbody tr')].map(r => r.dataset.sym).sort();
+      const modal = document.querySelector('#modal'); modal.scrollTop = 150; renderDetail();
+      return { hs, n: mem.length, mem: mem.length >= 5 && mem.join() === shown.join(), sum: text(el, '#sx-sum'), kept: modal.scrollTop };
+    });
+    check('sector sheet shows its signals for three horizons, matching the outlook', sx.hs.length === 3 && sx.hs.every(h => h.rows && h.odds && h.rank), sx.hs);
+    check('each sector horizon keeps its speculative label and counterpoints', sx.hs.every(h => h.spec && h.con), sx.hs);
+    check('sector sheet lists its watched stocks and keeps its place on a refresh', sx.mem && sx.sum.startsWith(sx.n + ' watched') && sx.kept === 150, sx);
+    const hop = await p.evaluate(() => { document.querySelector('#sx-mem tbody tr').click(); const st = S.stats[S.selected];
+      return { kind: st.kind, sector: st.sector.etf, extra: !!document.querySelector('#sector-x'), top: document.querySelector('#modal').scrollTop }; });
+    await p.locator('#sheet .m-head .nm button').click();
+    const back = await p.evaluate(() => S.selected === 'XLK' && !!document.querySelector('#sector-x'));
+    await p.keyboard.press('Escape'); await p.locator('.idx[data-sym="^GSPC"]').click();
+    check('a member stock opens at the top of its own sheet and links back to its sector', hop.kind === 'stock' && hop.sector === 'XLK' && !hop.extra && hop.top === 0 && back && await p.locator('#sector-x').count() === 0 && await p.locator('#modal').isVisible(), hop);
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => localStorage.setItem('ticker-watchlist-v1', JSON.stringify({ v: 1, add: [], remove: ['XOM', 'CVX', 'COP'] })));
+    await p.reload(); await p.waitForSelector('#boot', { state: 'detached' }); await sleep(400);
+    await p.locator('.srow[data-sym="XLE"]').click();
+    check('a sector with no watched stocks says so and still shows its outlook', /No watched stocks are in this sector/.test(await p.locator('#sx-nomem').innerText()) && await p.locator('#sector-x [data-h]').count() === 3 && await p.locator('#sx-mem').count() === 0);
+
     // ── live path through the proxy, with a mock feed in Yahoo's response shape
     await startMock('bear');
     p = await open(LIVE, 1920, 1080);
@@ -180,6 +207,8 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     await p3.goto(LIVE); await p3.waitForSelector('#boot', { state: 'detached' }); await sleep(500);
     const part = await p3.evaluate(() => ({ source: S.source, preds: Object.values(S.pred).filter(Boolean).length, outlook: !!S.outlook, movers: document.querySelectorAll('#a-movers tbody tr[data-sym]').length }));
     check('quotes still show when history is unavailable, with no predictions invented', part.source === 'live' && part.preds === 0 && !part.outlook && part.movers > 0, part);
+    await p3.locator('.srow[data-sym="XLK"]').click();
+    check('without history the sector sheet says the outlook is unavailable and still lists its stocks', /has not loaded yet/.test(await p3.locator('#sx-none').innerText()) && await p3.locator('#sector-x [data-h]').count() === 0 && await p3.locator('#sx-mem tbody tr').count() >= 5);
 
     check('no console or page errors', errors.length === 0, errors);
   } catch (e) { console.log('FAIL  test run crashed -> ' + e.message); failures++; }
