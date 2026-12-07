@@ -1440,7 +1440,7 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('keydown', ev => {
   if (ev.target.closest('input,textarea') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  if (ev.key === 'Escape') { if (S.selected) { S.selected = null; renderDetail(); } else if (currentMode() === 'analysis' && !document.fullscreenElement) collapse(); }
+  if (ev.key === 'Escape') { if (S.selected) { S.selected = null; renderDetail(); } else if (currentMode() === 'analysis' && (HOST || !document.fullscreenElement)) collapse(); }   // a browser leaves full screen on Esc by itself; the Windows window does not
   else if (ev.key === 'f' || ev.key === 'F') { currentMode() === 'ticker' ? expand() : collapse(); }
   else if (ev.key === 'r' || ev.key === 'R') refresh(true);
   else if ((ev.key === 't' || ev.key === 'T') && HOST && currentMode() === 'ticker') hostSend('throw');
