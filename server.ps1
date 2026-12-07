@@ -1,7 +1,8 @@
 # Ticker app: tiny local server for Windows (built-in PowerShell, nothing to install).
 #
-# Serves index.html and relays price requests to Yahoo Finance, because a browser
-# page is not allowed to call Yahoo directly. It listens on localhost only and
+# Serves index.html and relays price requests to Yahoo Finance, plus news from Google
+# News RSS, SEC EDGAR filings and Bluesky, because a browser page is not allowed to
+# call those sites directly. It listens on localhost only and
 # stops by itself a few minutes after the Ticker window is closed.
 #
 #   Start Ticker.cmd                 double-click to launch (runs this file)
@@ -22,6 +23,14 @@ $UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 $IdleSeconds = 180
 $Ranges = @('1d', '5d', '1mo', '3mo', '6mo', '1y', '2y')
 $Intervals = @('1m', '2m', '5m', '15m', '30m', '60m', '1d', '1wk')
+# News: only these three fixed upstreams are relayed, so the server is never an open proxy.
+$NewsTest = $env:TICKER_NEWS_UPSTREAM
+$News = @{
+  google = $(if ($NewsTest) { "$NewsTest/google?" } else { 'https://news.google.com/rss/search?' }) + 'hl=en-US&gl=US&ceid=US:en&q='
+  sec    = $(if ($NewsTest) { "$NewsTest/sec?" } else { 'https://www.sec.gov/cgi-bin/browse-edgar?' }) + 'action=getcompany&type=8-K&dateb=&owner=include&count=10&output=atom&CIK='
+  bsky   = $(if ($NewsTest) { "$NewsTest/bsky?" } else { 'https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?' }) + 'limit=10&filter=posts_no_replies&actor='
+}
+$SecAgent = $(if ($env:TICKER_SEC_UA) { $env:TICKER_SEC_UA } else { 'TickerApp/1.0 (personal stock watcher; github.com/klippaul/market-watcher)' })
 
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
@@ -82,18 +91,35 @@ function Send-Spark($Context) {
     return
   }
   $target = $Upstream + '?symbols=' + [Uri]::EscapeDataString($symbols).Replace('%2C', ',') + "&range=$range&interval=$interval"
+  Send-Relay $Context $target $UserAgent 'application/json' 'application/json'
+}
+
+function Send-News($Context) {
+  $q = $Context.Request.QueryString
+  $src = [string]$q['src']
+  $arg = [string]$q['q']
+  $ok = ($src -eq 'google' -and $arg.Length -gt 0 -and $arg.Length -le 1800) -or
+        ($src -eq 'sec' -and $arg -match '^[A-Za-z0-9.\-]{1,10}$') -or
+        ($src -eq 'bsky' -and $arg -match '^[A-Za-z0-9.\-]{3,100}$')
+  if (-not $ok) { Send-Text $Context 400 'application/json' '{"error":"bad request"}'; return }
+  $type = $(if ($src -eq 'bsky') { 'application/json' } else { 'application/xml; charset=utf-8' })
+  $agent = $(if ($src -eq 'sec') { $SecAgent } else { $UserAgent })
+  Send-Relay $Context ($News[$src] + [Uri]::EscapeDataString($arg)) $agent '*/*' $type
+}
+
+function Send-Relay($Context, [string]$Target, [string]$Agent, [string]$Accept, [string]$Type) {
   $resp = $null
   try {
-    $req = [Net.HttpWebRequest]::Create($target)
-    $req.UserAgent = $UserAgent
-    $req.Accept = 'application/json'
+    $req = [Net.HttpWebRequest]::Create($Target)
+    $req.UserAgent = $Agent
+    $req.Accept = $Accept
     $req.Timeout = 15000
     $req.AutomaticDecompression = [Net.DecompressionMethods]::GZip -bor [Net.DecompressionMethods]::Deflate
     $resp = $req.GetResponse()
   } catch {
     $base = $_.Exception.GetBaseException()
     if ($base -is [Net.WebException] -and $base.Response) {
-      $resp = $base.Response          # Yahoo answered with an error status; pass it through
+      $resp = $base.Response          # the site answered with an error status; pass it through
     } else {
       $msg = ($base.Message -replace '["\\\r\n]', ' ')
       Send-Text $Context 502 'application/json' ('{"error":"' + $msg + '"}')
@@ -105,7 +131,7 @@ function Send-Spark($Context) {
     $resp.GetResponseStream().CopyTo($ms)
     $code = [int]$resp.StatusCode
   } finally { $resp.Close() }
-  Send-Bytes $Context $code 'application/json' $ms.ToArray()
+  Send-Bytes $Context $code $Type $ms.ToArray()
 }
 
 function Invoke-Request($Context) {
@@ -117,6 +143,8 @@ function Invoke-Request($Context) {
     Send-Text $Context 200 'application/json' '{"app":"ticker-app"}'
   } elseif ($path -eq '/api/spark') {
     Send-Spark $Context
+  } elseif ($path -eq '/api/news') {
+    Send-News $Context
   } else {
     Send-Text $Context 404 'text/plain' 'Not found'
   }

@@ -6,6 +6,7 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 ## Ground rules
 
 - Stay lightweight: one `index.html`, no dependencies, no build step, no accounts or API keys.
+- News stays context. It is shown beside the leans and never becomes an input to them or to the scorecard.
 - Every prediction keeps its "speculative, not financial advice" label and its counterpoints.
 - Never invent data. If something cannot be computed, say so in the interface.
 - `tests/run.sh` must pass, and new behavior gets a new check.
@@ -35,3 +36,4 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 - [x] Fallback to saved prices, then labelled demo data, when the feed is unreachable.
 - [x] Editable watchlist: add and remove stocks from the interface, checked against the price feed and kept between sessions.
 - [x] Prediction scorecard: each session's leans are remembered in the browser and checked against the next close, overall and per signal.
+- [x] News: a rotating headline cell in the ticker, news behind the moves, a news check on each lean, and "what moved it" in the detail sheet, from trusted outlets, SEC filings and official Bluesky accounts.
