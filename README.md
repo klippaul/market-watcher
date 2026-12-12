@@ -143,6 +143,6 @@ Both servers accept `--port`/`-Port` to change the port, `--no-open`/`-NoOpen` t
 
 `tests/run.sh` starts two local servers (one against a mock price feed) and runs about 30 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
 
-The Windows app builds with `dotnet build windows/Ticker.csproj -c Release` (the .NET SDK can build it on Linux or Mac too). GitHub Actions also runs `Ticker.exe --selftest` on a Windows machine, which checks the relay, loads the page in WebView2 and saves screenshots of both views, then builds the installer with Inno Setup and installs and uninstalls it. To publish a release, push a tag such as `v1.0.0`.
+The Windows app builds with `dotnet build windows/Ticker.csproj -c Release` (the .NET SDK can build it on Linux or Mac too). GitHub Actions also runs `Ticker.exe --selftest` on a Windows machine, which checks the relay, loads the page in WebView2 and saves screenshots of both views, then builds the installer with Inno Setup and installs and uninstalls it. Every change merged into `main` is published as a new release automatically (a pushed `v*` tag also publishes one).
 
 Planned improvements live in [IMPROVEMENTS.md](IMPROVEMENTS.md). A scheduled Claude run picks one item from that list each week and opens a pull request, so editing the list is the way to steer what gets built next.
