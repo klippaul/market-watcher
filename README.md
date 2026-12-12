@@ -12,19 +12,29 @@ A very small app for watching the major US stocks. One window, two forms:
 - **Compact ticker.** A small strip with the indexes and a scrolling tape of about 70 large US stocks. Every ninth cell is a headline about one of them, from a trusted outlet or an SEC filing, and the headlines rotate each refresh.
 - **Full-screen analysis.** Expand the same window and it becomes a dashboard: biggest movers, sector performance, predicted next moves, and the counterpoints to each prediction.
 
-No install, no account, no API key. The whole app is `index.html` plus a tiny local server that fetches prices and news.
+No account, no API key. The whole app is `index.html` plus a tiny local relay that fetches prices and news.
 
-## Start it
+## Install it on Windows
+
+Download **`Ticker-Setup-<version>.exe`** from the [latest release](https://github.com/klippaul/market-watcher/releases/latest) and run it. It installs for your Windows account only (no administrator prompt), adds **Ticker** to the Start menu, and can add a desktop shortcut and start Ticker when you sign in. Uninstall it from Settings > Apps > Installed apps.
+
+Ticker.exe is about 0.2 MB plus Microsoft's WebView2 libraries (about 1 MB in all). It uses the Microsoft Edge WebView2 Runtime that ships with Windows 10 and 11, and .NET Framework 4.8, which is part of Windows, so nothing else is downloaded. No PowerShell or command window is involved. The release also has a portable zip: unzip it anywhere and run `Ticker.exe`.
+
+Windows SmartScreen may warn the first time, because the app is not code-signed: click **More info**, then **Run anyway**.
+
+The first time it runs on Windows 11, Ticker asks for its tray icon to be shown on the taskbar rather than hidden under the `^` arrow. You can change that in Settings > Personalization > Taskbar > Other system tray icons. Right-click the tray icon and pick **Start with Windows** to switch starting at sign-in on or off.
+
+## Run it from the source
 
 Download this repository (green **Code** button, then **Download ZIP**) and unzip it, or clone it.
 
-**Windows:** double-click `Start Ticker.cmd`. It uses the PowerShell that ships with Windows and opens a frameless window (Microsoft Edge WebView2, built into Windows 10 and 11) with no title bar: minimize, close and expand are drawn in the bar itself. The first launch downloads Microsoft's WebView2 SDK package once (about 9 MB from nuget.org, checked against a pinned checksum) into `%LOCALAPPDATA%\Ticker`. If that ever fails, it opens a small Edge or Chrome window instead and writes the reason to `window.log`.
+**Windows (script version):** double-click `Start Ticker.cmd`. It uses the PowerShell that ships with Windows and opens a frameless window (Microsoft Edge WebView2, built into Windows 10 and 11) with no title bar: minimize, close and expand are drawn in the bar itself. The first launch downloads Microsoft's WebView2 SDK package once (about 9 MB from nuget.org, checked against a pinned checksum) into `%LOCALAPPDATA%\Ticker`. If that ever fails, it opens a small Edge or Chrome window instead and writes the reason to `window.log`.
 
-On Windows, Ticker lives in the notification area (the tray, or "hidden icons" under the `^` arrow) with its own icon, a green rising line on a dark tile, instead of a taskbar button. Click the icon to show or hide the ticker; right-click it for **Compact ticker**, **Analysis view**, and **Exit Ticker**. Minimizing hides the window to the tray, and starting Ticker again while it runs brings the window back. To keep the icon always visible, drag it from the hidden icons onto the taskbar (or turn it on in Settings > Personalization > Taskbar > Other system tray icons).
+On Windows, Ticker lives in the notification area (the tray, or "hidden icons" under the `^` arrow) with its own icon, a green rising line on a dark tile, instead of a taskbar button. Click the icon to show or hide the ticker; right-click it for **Compact ticker**, **Analysis view**, **Start with Windows** (installed app), and **Exit Ticker**. Minimizing hides the window to the tray, and starting Ticker again while it runs brings the window back. To keep the icon always visible, drag it from the hidden icons onto the taskbar (or turn it on in Settings > Personalization > Taskbar > Other system tray icons).
 
 **Mac or Linux:** run `python3 server.py` (Python 3.8 or newer, standard library only).
 
-The server listens on `http://localhost:17872` (your machine only; it moves to the next free port if that one is taken) and shuts itself down about three minutes after you close the window.
+The server (or the relay inside Ticker.exe) listens on `http://localhost:17872` (your machine only; it moves to the next free port if that one is taken) and shuts itself down about three minutes after you close the window.
 
 ## Use it
 
@@ -122,6 +132,8 @@ The built-in list is the `WATCHLIST` block near the top of the script in `index.
 | `server.ps1` | Windows local server, run by the launcher |
 | `window.ps1` | Windows frameless window, started by the server |
 | `server.py` | Local server for Mac, Linux, or Windows with Python |
+| `windows/` | The installed Windows app: `Ticker.exe` source (C#, WebView2), its icon, and the Inno Setup installer script |
+| `.github/workflows/windows.yml` | Builds, self-tests and packages the Windows app on every push; a `v*` tag publishes a release |
 | `tests/` | Browser tests and a mock price and news feed |
 | `IMPROVEMENTS.md` | The backlog the weekly improvement run works from |
 
@@ -130,5 +142,7 @@ Both servers accept `--port`/`-Port` to change the port, `--no-open`/`-NoOpen` t
 ## Development
 
 `tests/run.sh` starts two local servers (one against a mock price feed) and runs about 30 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
+
+The Windows app builds with `dotnet build windows/Ticker.csproj -c Release` (the .NET SDK can build it on Linux or Mac too). GitHub Actions also runs `Ticker.exe --selftest` on a Windows machine, which checks the relay, loads the page in WebView2 and saves screenshots of both views, then builds the installer with Inno Setup and installs and uninstalls it. To publish a release, push a tag such as `v1.0.0`.
 
 Planned improvements live in [IMPROVEMENTS.md](IMPROVEMENTS.md). A scheduled Claude run picks one item from that list each week and opens a pull request, so editing the list is the way to steer what gets built next.

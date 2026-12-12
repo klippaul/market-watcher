@@ -1,0 +1,386 @@
+// The Ticker window: a small frameless window built on Microsoft Edge WebView2. The page draws its own
+// minimize, close and expand buttons, so there is no native title bar. Press and drag the bar to move
+// the window; click the thin bar to throw it to the top or bottom edge of the screen. Size and position
+// are remembered between launches.
+//
+// The window lives in the notification area (the tray) instead of the taskbar. Click the tray icon to
+// show or hide the ticker; right-click it for compact ticker, analysis view, start with Windows, and
+// exit. Minimize hides the window to the tray. Starting Ticker again while it runs just shows the window.
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using Microsoft.Win32;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using Timer = System.Windows.Forms.Timer;
+
+namespace TickerApp {
+  public class TickerWindow : Form {
+    // Sizes in CSS pixels (scaled by the monitor's DPI). ThinHeight is the thin bar: the smallest
+    // height at which the tape's text still fits. Big is where the page switches to the analysis view.
+    const int ThinHeight = 30, MinWidth = 320, DefaultWidth = 960, BigWidth = 760, BigHeight = 440;
+
+    readonly string url, dataDir, stateFile;
+    readonly WebView2 web;
+    Rectangle compactBounds = Rectangle.Empty;   // last bounds while the window was ticker-sized
+    Rectangle beforeFullScreen;
+    FormWindowState stateBeforeFullScreen;
+    bool fullScreen;
+    Timer anim;
+    readonly NotifyIcon tray;
+    readonly ToolStripMenuItem showItem, startupItem;
+    readonly string selfTestDir;   // set by --selftest: load the page, save a screenshot, then exit
+
+    public TickerWindow(string url, string dataDir, string selfTestDir) {
+      this.url = url;
+      this.dataDir = dataDir;
+      this.selfTestDir = selfTestDir;
+      stateFile = Path.Combine(dataDir, "window.txt");
+      Text = "Ticker";
+      BackColor = Color.FromArgb(26, 26, 25);
+      FormBorderStyle = FormBorderStyle.Sizable;
+      StartPosition = FormStartPosition.Manual;
+      ShowInTaskbar = false;   // the tray icon stands in for the taskbar button
+      Icon = MakeIcon(SystemInformation.IconSize.Width);
+      web = new WebView2();
+      web.Dock = DockStyle.Fill;
+      web.DefaultBackgroundColor = BackColor;
+      Controls.Add(web);
+
+      // tray icon and its menu
+      ContextMenuStrip menu = new ContextMenuStrip();
+      showItem = new ToolStripMenuItem("Show ticker", null, delegate { if (Visible) HideToTray(); else ShowFromTray(); });
+      showItem.Font = new Font(showItem.Font, FontStyle.Bold);
+      menu.Items.Add(showItem);
+      menu.Items.Add(new ToolStripMenuItem("Compact ticker", null, delegate { ShowCompact(); }));
+      menu.Items.Add(new ToolStripMenuItem("Analysis view", null, delegate { ShowAnalysis(); }));
+      menu.Items.Add(new ToolStripSeparator());
+      startupItem = new ToolStripMenuItem("Start with Windows", null, delegate { Autostart.Set(!Autostart.IsOn()); });
+      menu.Items.Add(startupItem);
+      menu.Items.Add(new ToolStripMenuItem("Exit Ticker", null, delegate { Close(); }));
+      menu.Opening += delegate {
+        showItem.Text = Visible ? "Hide ticker" : "Show ticker";
+        startupItem.Checked = Autostart.IsOn();
+      };
+      tray = new NotifyIcon();
+      tray.Text = "Ticker";
+      tray.Icon = MakeIcon(SystemInformation.SmallIconSize.Width);
+      tray.ContextMenuStrip = menu;
+      tray.MouseClick += (s, a) => { if (a.Button == MouseButtons.Left) { if (Visible && !IsIconic(Handle)) HideToTray(); else ShowFromTray(); } };
+      tray.Visible = true;
+      if (selfTestDir == null) TrayIcon.KeepVisible(dataDir);
+    }
+
+    // tray: show, hide, compact, analysis
+    void HideToTray() {
+      SaveBounds();
+      Hide();
+    }
+
+    void ShowFromTray() {
+      if (!Visible) Show();
+      if (IsIconic(Handle)) ShowWindow(Handle, 9);   // SW_RESTORE: back to normal or maximized, as it was
+      Activate();
+      try { SetForegroundWindow(Handle); } catch { }
+    }
+
+    void ShowCompact() {
+      ShowFromTray();
+      if (fullScreen) { RunScript("document.exitFullscreen()"); return; }
+      WindowState = FormWindowState.Normal;
+      if (!compactBounds.IsEmpty && IsBig()) Bounds = compactBounds;
+      RunScript("setTimeout(function () { if (typeof applyMode === 'function') applyMode(); }, 200)");
+    }
+
+    void ShowAnalysis() {
+      ShowFromTray();
+      if (!fullScreen && !IsBig()) WindowState = FormWindowState.Maximized;
+      RunScript("setTimeout(function () { if (typeof S === 'object' && S.force === 'ticker') S.force = null; if (typeof applyMode === 'function') applyMode(); }, 200)");
+    }
+
+    void RunScript(string js) {
+      try { if (web.CoreWebView2 != null) web.CoreWebView2.ExecuteScriptAsync(js); } catch { }
+    }
+
+    public void ShowFromOtherInstance() {
+      if (IsHandleCreated) BeginInvoke(new MethodInvoker(ShowFromTray));
+    }
+
+    double DpiScale { get { try { return GetDpiForWindow(Handle) / 96.0; } catch { return DeviceDpi / 96.0; } } }
+    int Px(int css) { return (int)Math.Round(css * DpiScale); }
+
+    // frame: keep the resizable border (and Windows snapping), drop the caption
+    protected override void OnHandleCreated(EventArgs e) {
+      base.OnHandleCreated(e);
+      int round = 2; // DWMWCP_ROUND: rounded corners on Windows 11; ignored elsewhere
+      try { DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
+      int dark = 1;  // dark border colour to match the app
+      try { DwmSetWindowAttribute(Handle, 20, ref dark, 4); } catch { }
+      SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027); // SWP_FRAMECHANGED | NOMOVE | NOSIZE | NOZORDER
+    }
+
+    protected override void WndProc(ref Message m) {
+      const int WM_NCCALCSIZE = 0x83, WM_DPICHANGED = 0x02E0, WM_GETMINMAXINFO = 0x24;
+      if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero && !fullScreen) {
+        RECT before = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+        base.WndProc(ref m);
+        RECT after = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+        // The default sizing gave left, right and bottom borders (invisible on Windows 10 and 11, still
+        // grabbable for resizing). Put the top back where it was, so there is no caption.
+        after.Top = before.Top + (WindowState == FormWindowState.Maximized ? after.Left - before.Left : 0);
+        Marshal.StructureToPtr(after, m.LParam, false);
+        m.Result = IntPtr.Zero;
+        return;
+      }
+      if (m.Msg == WM_GETMINMAXINFO) {
+        base.WndProc(ref m);
+        if (IsHandleCreated && !fullScreen) {
+          MINMAXINFO mmi = (MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(MINMAXINFO));
+          int ncW = Width - ClientSize.Width, ncH = Height - ClientSize.Height;
+          mmi.ptMinTrackSize.X = Px(MinWidth) + ncW;
+          mmi.ptMinTrackSize.Y = Px(ThinHeight) + ncH;
+          Marshal.StructureToPtr(mmi, m.LParam, false);
+        }
+        return;
+      }
+      if (m.Msg == WM_DPICHANGED) {
+        RECT r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+        SetWindowPos(Handle, IntPtr.Zero, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, 0x0014); // NOZORDER | NOACTIVATE
+        m.Result = IntPtr.Zero;
+        return;
+      }
+      base.WndProc(ref m);
+    }
+
+    // The visible window, without the invisible resize borders.
+    Rectangle VisibleRect() {
+      RECT r;
+      if (DwmGetWindowAttribute(Handle, 9, out r, Marshal.SizeOf(typeof(RECT))) == 0) return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+      return Bounds;
+    }
+
+    // start-up
+    protected override async void OnLoad(EventArgs e) {
+      base.OnLoad(e);
+      int ncW = Width - ClientSize.Width, ncH = Height - ClientSize.Height;
+      Rectangle saved = LoadBounds();
+      if (!saved.IsEmpty) Bounds = saved;
+      else {
+        Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+        int w = Math.Min(Px(DefaultWidth), wa.Width) + ncW, h = Px(ThinHeight) + ncH;
+        Bounds = new Rectangle(wa.Left + (wa.Width - w) / 2, wa.Top, w, h);
+      }
+      try {
+        CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(dataDir, "WebView2"), null);
+        await web.EnsureCoreWebView2Async(env);
+      } catch (Exception ex) {
+        Failed = ex.Message;
+        Close();
+        return;
+      }
+      if (selfTestDir != null) SelfTest.Watch(this, web, selfTestDir);
+      CoreWebView2 core = web.CoreWebView2;
+      core.Settings.IsStatusBarEnabled = false;
+      core.Settings.IsZoomControlEnabled = false;
+      core.Settings.AreDefaultContextMenusEnabled = false;
+      core.Settings.IsGeneralAutofillEnabled = false;
+      core.Settings.IsPasswordAutosaveEnabled = false;
+      core.WebMessageReceived += OnMessage;
+      core.ContainsFullScreenElementChanged += delegate { SetFullScreen(web.CoreWebView2.ContainsFullScreenElement); };
+      core.DocumentTitleChanged += delegate {
+        Text = web.CoreWebView2.DocumentTitle;
+        string tip = Text.Length > 63 ? Text.Substring(0, 63) : Text;   // the tray tooltip holds 63 characters
+        try { tray.Text = tip; } catch { }
+      };
+      core.NewWindowRequested += (s, a) => { a.Handled = true; OpenExternal(a.Uri); };
+      core.NavigationStarting += (s, a) => {   // anything that is not the app opens in the normal browser
+        if (!a.Uri.StartsWith(Origin(url), StringComparison.OrdinalIgnoreCase)) { a.Cancel = true; OpenExternal(a.Uri); }
+      };
+      core.Navigate(url);
+    }
+
+    public string Failed;
+    static string Origin(string u) { Uri x = new Uri(u); return x.GetLeftPart(UriPartial.Authority); }
+    static void OpenExternal(string u) {
+      if (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) {
+        try { Process.Start(u); } catch { }
+      }
+    }
+
+    // messages from the page
+    void OnMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
+      string msg;
+      try { msg = e.TryGetWebMessageAsString(); } catch { return; }
+      switch (msg) {
+        case "drag":
+          if (fullScreen) return;
+          if (WindowState == FormWindowState.Maximized) RestoreUnderCursor();
+          ReleaseCapture();
+          SendMessage(Handle, 0x00A1, (IntPtr)2, IntPtr.Zero); // WM_NCLBUTTONDOWN on HTCAPTION: Windows moves the window
+          break;
+        case "throw": Throw(); break;
+        case "minimize": HideToTray(); break;
+        case "maximize": if (!fullScreen) WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; break;
+        case "quit": Close(); break;
+        case "compact":
+          if (fullScreen) return;
+          WindowState = FormWindowState.Normal;
+          if (!compactBounds.IsEmpty && IsBig()) Bounds = compactBounds;
+          break;
+      }
+    }
+
+    bool IsBig() { return ClientSize.Width >= Px(BigWidth) && ClientSize.Height >= Px(BigHeight); }
+
+    void RestoreUnderCursor() {
+      Point c = Cursor.Position;
+      WindowState = FormWindowState.Normal;
+      Rectangle b = !compactBounds.IsEmpty ? compactBounds : Bounds;
+      Left = c.X - b.Width / 2;
+      Top = c.Y - Px(8);
+    }
+
+    // Throw: jump to the top or bottom edge of the screen the window is on. From the top it goes to
+    // the bottom and back; from anywhere else it goes to the nearer edge.
+    void Throw() {
+      if (fullScreen) return;
+      if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+      Rectangle wa = Screen.FromHandle(Handle).WorkingArea, vis = VisibleRect(), b = Bounds;
+      int padTop = vis.Top - b.Top, padLeft = vis.Left - b.Left, padRight = b.Right - vis.Right;
+      int topY = wa.Top - padTop, bottomY = wa.Bottom - vis.Height - padTop;
+      int target;
+      if (Math.Abs(vis.Top - wa.Top) <= 2) target = bottomY;
+      else if (Math.Abs(vis.Bottom - wa.Bottom) <= 2) target = topY;
+      else target = (vis.Top + vis.Height / 2) < (wa.Top + wa.Height / 2) ? topY : bottomY;
+      int x = Math.Max(wa.Left - padLeft, Math.Min(b.Left, wa.Right - vis.Width - padLeft));
+      AnimateTo(x, target);
+    }
+
+    void AnimateTo(int x, int y) {
+      if (anim != null) anim.Stop();
+      int x0 = Left, y0 = Top;
+      Stopwatch sw = Stopwatch.StartNew();
+      anim = new Timer();
+      anim.Interval = 10;
+      anim.Tick += delegate {
+        double t = Math.Min(1.0, sw.ElapsedMilliseconds / 160.0), k = 1 - Math.Pow(1 - t, 3);
+        Location = new Point(x0 + (int)Math.Round((x - x0) * k), y0 + (int)Math.Round((y - y0) * k));
+        if (t >= 1) { anim.Stop(); SaveBounds(); }
+      };
+      anim.Start();
+    }
+
+    // full screen (the expand button)
+    void SetFullScreen(bool on) {
+      if (on == fullScreen) return;
+      if (on) {
+        beforeFullScreen = Bounds;
+        stateBeforeFullScreen = WindowState;
+        fullScreen = true;
+        Screen s = Screen.FromHandle(Handle);
+        WindowState = FormWindowState.Normal;
+        FormBorderStyle = FormBorderStyle.None;
+        Bounds = s.Bounds;
+      } else {
+        fullScreen = false;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027);
+        Bounds = beforeFullScreen;
+        WindowState = stateBeforeFullScreen == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
+      }
+    }
+
+    protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); Remember(); SaveBounds(); }
+    protected override void OnResize(EventArgs e) {
+      base.OnResize(e);
+      Remember();
+      // Minimized by Windows (Win+M, Win+Down, Show desktop): there is no taskbar button to bring it
+      // back from, so go to the tray instead.
+      if (WindowState == FormWindowState.Minimized && Visible && IsHandleCreated) BeginInvoke(new MethodInvoker(HideToTray));
+    }
+    protected override void OnMove(EventArgs e) { base.OnMove(e); Remember(); }
+    void Remember() {
+      if (IsHandleCreated && !fullScreen && WindowState == FormWindowState.Normal && !IsBig()) compactBounds = Bounds;
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e) { SaveBounds(); base.OnFormClosing(e); }
+    protected override void OnFormClosed(FormClosedEventArgs e) {
+      tray.Visible = false;   // otherwise a dead icon stays in the tray until the mouse passes over it
+      tray.Dispose();
+      base.OnFormClosed(e);
+    }
+
+    // remembered size and position
+    void SaveBounds() {
+      if (fullScreen || WindowState != FormWindowState.Normal) return;
+      Rectangle b = !compactBounds.IsEmpty ? compactBounds : Bounds;
+      try { File.WriteAllText(stateFile, b.X + "," + b.Y + "," + b.Width + "," + b.Height); } catch { }
+    }
+    Rectangle LoadBounds() {
+      try {
+        string[] p = File.ReadAllText(stateFile).Split(',');
+        Rectangle r = new Rectangle(int.Parse(p[0]), int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]));
+        foreach (Screen s in Screen.AllScreens) {
+          Rectangle i = Rectangle.Intersect(s.WorkingArea, r);
+          if (i.Width >= 100 && i.Height >= 10) return r;   // still on a connected screen
+        }
+      } catch { }
+      return Rectangle.Empty;
+    }
+
+    // App icon (window, Alt+Tab and tray): a rising price line on a dark tile, ending in a bright
+    // "live" dot. The same drawing as the page's favicon. Drawn at the exact size Windows asks for,
+    // with a thicker line at tray sizes so it stays readable at 16 pixels.
+    static Icon MakeIcon(int size) {
+      if (size < 16) size = 16;
+      float k = size / 32f;
+      Bitmap bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+      using (Graphics g = Graphics.FromImage(bmp)) {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.Clear(Color.Transparent);
+        float r = 7 * k * 2;
+        using (GraphicsPath path = new GraphicsPath()) {
+          float m = size - 0.5f - r;
+          path.AddArc(0, 0, r, r, 180, 90); path.AddArc(m, 0, r, r, 270, 90);
+          path.AddArc(m, m, r, r, 0, 90); path.AddArc(0, m, r, r, 90, 90); path.CloseFigure();
+          using (Brush bg = new SolidBrush(Color.FromArgb(26, 26, 25))) g.FillPath(bg, path);
+          using (Pen rim = new Pen(Color.FromArgb(72, 72, 68), Math.Max(1f, k))) g.DrawPath(rim, path);   // keeps the tile visible on a dark taskbar
+        }
+        float w = Math.Max(3.2f * k, size <= 24 ? 2.2f : 0f);
+        PointF[] pts = { new PointF(5 * k, 22 * k), new PointF(11 * k, 16 * k), new PointF(16 * k, 20 * k), new PointF(25 * k, 10 * k) };
+        using (Pen pen = new Pen(Color.FromArgb(22, 178, 22), w)) {
+          pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+          g.DrawLines(pen, pts);
+        }
+        float d = Math.Max(3.4f * k, size <= 24 ? 1.9f : 0f);
+        using (Brush dot = new SolidBrush(Color.FromArgb(74, 222, 74))) g.FillEllipse(dot, pts[3].X - d, pts[3].Y - d, d * 2, d * 2);
+      }
+      IntPtr h = bmp.GetHicon();
+      Icon icon = (Icon)Icon.FromHandle(h).Clone();
+      DestroyIcon(h);
+      bmp.Dispose();
+      return icon;
+    }
+
+    // Win32
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct MINMAXINFO { public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; }
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT value, int size);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+  }
+}
