@@ -41,7 +41,7 @@ jobs:
           if ($r -notmatch 'relay /api/ping: ok') { throw 'The relay did not answer.' }
           if ($r -notmatch 'relay /: ok .* html') { throw 'The relay did not serve the page.' }
           if ($r -notmatch 'page: loaded') { throw 'The page did not load in WebView2.' }
-          if ($r -notmatch '"host":true') { throw 'The page did not see the window host.' }
+          if ($r -notmatch 'host\W+true') { throw 'The page did not see the window host.' }
           if ($r -notmatch 'analysis: .*mode-analysis') { throw 'The analysis view did not open when maximized.' }
 
       - name: Build installer
