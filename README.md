@@ -51,6 +51,7 @@ The server (or the relay inside Ticker.exe) listens on `http://localhost:17872` 
 | Make the window 30 px tall | The thin bar: one row of prices plus the window buttons |
 | Make the small window taller | A heat board of every stock appears under the tape |
 | Click **Watchlist** or press `W` (analysis view) | The watchlist editor: add or remove stocks |
+| Click **Alerts** or press `A` (analysis view) | Move alerts: choose how large a move gets flagged in the compact ticker, and whether to get a desktop notification |
 
 The window picks its form from its size, so resizing it by hand works too. Prices refresh every minute while the market is open and every ten minutes when it is closed.
 
@@ -123,6 +124,21 @@ In the analysis view, click **Watchlist** (or press `W`). To add a stock, type i
 
 The built-in list is the `WATCHLIST` block near the top of the script in `index.html`. Each line is a sector followed by `SYMBOL Name` pairs separated by `|`. Edit it only if you want to change what a fresh browser starts with.
 
+## Move alerts
+
+A stock that has an unusually large day gets a small amber flag next to it in the compact ticker (in the tape and on the heat board), such as `2.4×`. The number is the size of today's move in multiples of that stock's typical day, which is the standard deviation of its daily moves over the last 30 sessions. So a quiet stock is flagged by a smaller move than a jumpy one. It is the same figure the tables call "Vs. typical". A flag describes a move that already happened. It is not a prediction, and it never changes a lean or the scorecard.
+
+In the analysis view, click **Alerts** (or press `A`) to change it. The badge on the button counts the stocks flagged right now.
+
+- **Size:** 1.5, 2, 2.5, 3 or 4 times the typical day. It starts at 2. You can also switch the flags off.
+- **Desktop notification (off until you turn it on):** one notification per stock per session, the first time it passes the size. Several stocks crossing at once arrive as one notification. In the Windows app it appears from the tray icon, and clicking it brings the window back. In a browser, the browser asks for permission first.
+- Notifications are only sent for live prices while the market is open. Saved prices and demo prices are flagged on screen but never announced.
+- **Send a test notification** shows one right away, so you can check that your system lets them through. If nothing appears on Windows, look at Settings > System > Notifications and at Do Not Disturb.
+- A stock with too little price history has no typical day to compare with, so it is never flagged, and the Alerts sheet says how many stocks that applies to.
+- The settings are kept in this browser's storage on your machine, like the watchlist.
+
+If you run the script version on Windows, notifications need the `window.ps1` that came with this `index.html`. An older `window.ps1` ignores the request, and the test button shows nothing.
+
 ## Files
 
 | File | Purpose |
@@ -141,7 +157,7 @@ Both servers accept `--port`/`-Port` to change the port, `--no-open`/`-NoOpen` t
 
 ## Development
 
-`tests/run.sh` starts two local servers (one against a mock price feed) and runs about 30 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
+`tests/run.sh` starts two local servers (one against a mock price feed) and runs about 100 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
 
 The Windows app builds with `dotnet build windows/Ticker.csproj -c Release` (the .NET SDK can build it on Linux or Mac too). GitHub Actions also runs `Ticker.exe --selftest` on a Windows machine, which checks the relay, loads the page in WebView2 and saves screenshots of both views, then builds the installer with Inno Setup and installs and uninstalls it. Every change merged into `main` is published as a new release automatically (a pushed `v*` tag also publishes one).
 

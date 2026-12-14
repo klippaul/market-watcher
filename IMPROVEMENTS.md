@@ -14,7 +14,6 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Next up
 
-- [ ] **Move alerts.** Flag a stock in the compact ticker when its move passes a chosen size (for example 2 times its typical day), with an optional desktop notification.
 - [ ] **Pre-market and after-hours prices.** Show extended-hours moves when the regular session is closed.
 - [ ] **Run the tests on every pull request** with a GitHub Actions workflow.
 - [ ] **Accessibility pass.** Full keyboard navigation, screen-reader labels, and a table view for each chart.
@@ -29,6 +28,7 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Done
 
+- [x] Move alerts: a stock is flagged in the compact ticker when its move passes a chosen multiple of its typical day, with an optional desktop notification (once per stock per session, live prices only).
 - [x] Compact ticker and full-screen analysis in one window.
 - [x] Biggest movers, sector performance, predicted next moves with counterpoints.
 - [x] Sector outlook over short, medium, and long term.
