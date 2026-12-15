@@ -5,7 +5,7 @@ const regime = process.argv[3] || 'bear';
 function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0}
 function gauss(r){let u=0;while(!u)u=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*r())}
-const now = Math.floor(Date.now()/1000), open = now - 2*3600;
+const now = Math.floor(Date.now()/1000), open = now - Math.max(60, Math.min(2*3600, (now - 18000) % 86400 - 60));   // the session opened today in New York time, even just after midnight
 const rm = rng(42), mkt = []; for (let i=0;i<253;i++) mkt.push(gauss(rm)*0.009 + (regime==='bear' ? -0.0012 : 0.0006));
 function build(sym){
   const r = rng(hash(sym)); const beta = sym.startsWith('^') ? 1 : 0.5 + r()*1.2, idio = sym.startsWith('^') ? 0.001 : 0.006 + r()*0.014;

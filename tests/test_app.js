@@ -77,7 +77,7 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     check('full statistics table lists the watchlist', await p.locator('.full tbody tr').count() >= 60);
     await p.locator('[data-act="sim-run"]').click(); await sleep(200);
     check('the simulation refuses to run on simulated prices', /needs real price history/.test(await p.locator('#sim-msg').innerText()) && !(await p.evaluate(() => S.sim.res)));
-    check('scorecard records nothing from simulated prices and says so', await p.evaluate(() => localStorage.getItem('ticker-score-v1')) === null && /simulated/.test(await p.locator('#a-score').innerText()) && /none yet/.test(await p.locator('#a-track').innerText()));
+    check('scorecard records nothing from simulated prices and says so', await p.evaluate(() => localStorage.getItem('ticker-score-v2')) === null && /simulated/.test(await p.locator('#a-score').innerText()) && /none yet/.test(await p.locator('#a-track').innerText()));
     await p.screenshot({ path: path.join(shots, 'analysis.png'), fullPage: true });
     await p.locator('#a-movers tbody tr').first().click(); await p.waitForSelector('#sheet .chart svg');
     check('detail sheet opens with chart and signals', await p.locator('#sheet .sig tbody tr').count() >= 4);
@@ -157,22 +157,26 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     const rec = await p.evaluate(() => { const sc = scoreLoad(), days = Object.keys(sc.open), o = sc.open[days[0]] || { r: {} }, rows = Object.values(o.r);
       return { days: days.length, rows: rows.length, shape: rows.every(r => r.length === 10 && r[1] > 0 && Math.abs(r[0]) <= 1 && Array.isArray(r[8]) && r[8].length === 11 && Array.isArray(r[9])), market: !!o.m, scored: sc.days.length }; });
     check('scorecard records the session\'s leans from live prices', rec.days === 1 && rec.rows >= 60 && rec.shape && rec.market && rec.scored === 0, rec);
-    check('scorecard says it is waiting for the next close', /Waiting for the next close: \d+ leans/.test(await p.locator('#sc-wait').innerText()));
+    check('scorecard says it is waiting for five more closes', /Waiting for five more closes: \d+ leans/.test(await p.locator('#sc-wait').innerText()));
     // Plant leans for the session two bars back (the next bar is a finished session): alternate up and down, with only the Trend signal active.
     const want = await p.evaluate(() => {
       const sc = scoreLoad(), r = {}, exp = { n: 0, hit: 0, up: 0, trend: 0 }; let day = null, i = 0;
       for (const u of UNIVERSE) { const d = S.daily[u.sym], q = S.quotes[u.sym]; if (!d || !q || d.c.length < 5) continue;
-        const k = d.c.length - 3, base = d.c[k], next = d.c[k + 1], dir = i++ % 2 ? 1 : -1, moved = Math.sign(next - base);
+        const k = d.c.length - 7, base = d.c[k], next = d.c[k + 5], dir = i++ % 2 ? 1 : -1, moved = Math.sign(next - base);
         day = dayOf(d.t[k], q.gmt); r[u.sym] = [dir, base, 1, 0, 0, 0, 0, 0, [1, 0, 0, 0, 0, 0], [dir, -dir]];
         if (moved) { exp.n++; if (moved === dir) exp.hit++; if (moved > 0) { exp.up++; exp.trend++; } } }
-      const g = S.daily['^GSPC']; sc.open[day] = { at: 1, m: [1, g.c[g.c.length - 3]], r };
-      localStorage.setItem('ticker-score-v1', JSON.stringify(sc)); exp.day = day; exp.mkt = Math.sign(g.c[g.c.length - 2] - g.c[g.c.length - 3]); return exp; });
+      const g = S.daily['^GSPC']; sc.open[day] = { at: 1, m: [1, g.c[g.c.length - 7]], r };
+      localStorage.setItem('ticker-score-v2', JSON.stringify(sc)); exp.day = day; exp.mkt = Math.sign(g.c[g.c.length - 2] - g.c[g.c.length - 7]);
+      localStorage.setItem('ticker-score-v1', JSON.stringify({ v: 1, open: {}, days: [{ d: 20400, n: 60, hit: 31 }, { d: 20401, n: 50, hit: 24 }] }));   // a next-session record from before the switch
+      return exp; });
     await p.evaluate(() => refresh(true)); await sleep(1500);
     const got = await p.evaluate(() => { const sc = scoreLoad(), d = sc.days[0] || {}; return { days: sc.days.length, d: d.d, n: d.n, hit: d.hit, up: d.up, trend: d.sg && d.sg[0], other: d.sg && d.sg[1], m: d.m, open: Object.keys(sc.open).length }; });
     check('scorecard scores a past session against the next close', got.days === 1 && got.d === want.day && got.n === want.n && got.hit === want.hit && got.up === want.up && want.n >= 60, { got, want });
     check('scorecard scores each signal and the market lean', got.trend && got.trend[0] === want.n && got.trend[1] === want.trend && got.other[0] === 0 && got.m && got.m[0] === 1 && got.m[1] === want.mkt && got.open === 1, { got, want });
     const pct = Math.round(want.hit / want.n * 100) + '%';
     check('scorecard shows the hit rate, the per-signal table and its counterpoints', (await p.locator('#sc-stats').innerText()).includes(`${pct} (${want.hit} of ${want.n})`) && await p.locator('#sc-signals tbody tr').count() === 7 && await p.locator('#sc-days tbody tr').count() === 1 && await p.locator('#a-score .ol-cav li').count() >= 3);
+    check('the earlier next-session record is shown for reference, apart from the weekly one', /next-session leans were right 50% of the time \(55 of 110, 2 sessions/.test(await p.locator('#sc-old').innerText()));
+    check('leans are labelled as one-week calls with a one-week range', /over the next week/.test(await p.locator('#a-preds').innerText()) && /Typical one-week range/.test(await p.locator('#a-preds').innerText()));
     check('track record is shown next to the predictions', (await p.locator('#a-track').innerText()).includes(`${pct} of ${want.n} scored leans`));
 
     // ── learning: the starting rules are the learner's starting point, and a scored session teaches it once
@@ -228,16 +232,17 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     await p.locator('#sim-chart #sim-hit').hover(); await sleep(100);
     check('hovering the simulation chart shows all four values for that day', await p.locator('#tip .r').count() === 4);
     await p.locator('#a-sim').screenshot({ path: path.join(shots, 'simulation.png') });
-    check('weekly weights are not offered for the next-session leans, and it says why', await p.locator('[data-act="sim-use"]').isDisabled() && /next-session calls/.test(await p.locator('#sim-use-note').innerText()) && /one-week leans, eleven inputs/.test(await p.locator('#sim-lead').innerText()));
+    check('the simulation says it tested one-week leans with eleven inputs', /one-week leans, eleven inputs/.test(await p.locator('#sim-lead').innerText()));
+    await p.locator('[data-act="sim-use"]').click(); await sleep(300);
+    const used = await p.evaluate(() => { const L = learnLoad(); return L.use && /simulation/.test(L.from) && L.w.every((x, i) => x === S.sim.res.final[i]); });
+    check('one-week simulated weights can be used for the live leans, and the Learning card says where they came from', used && /simulation/.test(await p.locator('#ln-status').innerText()) && await p.locator('[data-act="sim-use"]').isDisabled());
+    await p.locator('#a-learn').screenshot({ path: path.join(shots, 'learning.png') });
+    await p.evaluate(() => { S.learn = learnFresh(); learnSave(); compute(); render(); });
     await p.selectOption('#sim-hold', '1'); await p.selectOption('#sim-inputs', 'six'); await p.selectOption('#sim-mode', 'top');
     await p.locator('[data-act="sim-run"]').click(); await p.waitForFunction(() => !S.sim.busy && S.sim.res && S.sim.res.o.hold === 1, null, { timeout: 60000 });
     const six = await p.evaluate(() => { const r = S.sim.res, l = r.rounds[r.rounds.length - 1]; return { w: l.w.slice(6).every(x => x === 0), held: l.test.held === r.nTest }; });
     check('with the six signals the extra inputs stay at zero, and buying the top fifth is always invested', six.w && six.held && await p.locator('#sim-w tbody tr').count() === 6, six);
-    await p.locator('[data-act="sim-use"]').click(); await sleep(300);
-    const used = await p.evaluate(() => { const L = learnLoad(); return L.use && /simulation/.test(L.from) && L.w.every((x, i) => x === S.sim.res.final[i]); });
-    check('the simulated weights can be used for the live leans, and the Learning card says where they came from', used && /simulation/.test(await p.locator('#ln-status').innerText()) && await p.locator('[data-act="sim-use"]').isDisabled());
-    await p.locator('#a-learn').screenshot({ path: path.join(shots, 'learning.png') });
-    await p.evaluate(() => { S.learn = learnFresh(); learnSave(); compute(); render(); });
+    check('next-session weights are not offered for the one-week leans, and it says why', await p.locator('[data-act="sim-use"]').isDisabled() && /one-week calls/.test(await p.locator('#sim-use-note').innerText()));
     await p.screenshot({ path: path.join(shots, 'scorecard.png'), fullPage: true });
     await stopMock();
     await p.evaluate(() => refresh(true)); await sleep(2500);
