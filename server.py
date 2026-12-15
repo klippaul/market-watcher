@@ -32,7 +32,7 @@ UPSTREAM = os.environ.get("TICKER_UPSTREAM", "https://query1.finance.yahoo.com/v
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 SYMBOLS_RE = re.compile(r"^[A-Za-z0-9.,^=\-]{1,300}$")
-RANGES = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y"}
+RANGES = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y"}
 INTERVALS = {"1m", "2m", "5m", "15m", "30m", "60m", "1d", "1wk"}
 # News: only these three fixed upstreams are relayed, so the server is never an open proxy.
 NEWS_TEST = os.environ.get("TICKER_NEWS_UPSTREAM")   # tests point all three at a mock

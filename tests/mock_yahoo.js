@@ -17,6 +17,14 @@ function build(sym){
   const price = +(prev*Math.exp(today)).toFixed(2); intr[23]=price;
   return {c,t,prev,intr,it,price};
 }
+// Long daily histories (5y / 10y) for the simulation: a separate random walk per symbol, on the same weekday-less calendar.
+const LONG_N = {'5y': 1260, '10y': 2520}, rl = rng(99), mktL = []; for (let i=0;i<2520;i++) mktL.push(gauss(rl)*0.009 + 0.0003);
+function buildLong(sym, n){
+  const r = rng(hash(sym+'long')); const beta = sym.startsWith('^') ? 1 : 0.5 + r()*1.2, idio = sym.startsWith('^') ? 0.001 : 0.006 + r()*0.014;
+  let p = 20 + r()*200; const c=[], t=[];
+  for (let d=0; d<n; d++){ p *= Math.exp(beta*mktL[2520-n+d] + gauss(r)*idio); c.push(+p.toFixed(2)); t.push(open - (n-d)*86400); }
+  return {c, t};
+}
 const xe = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const ago = h => new Date(Date.now() - h*3600e3).toUTCString();
 const STORIES = [   // [needle in the query, title, outlet, outlet url, hours ago]
@@ -54,6 +62,9 @@ http.createServer((req,res)=>{
   res.setHeader('content-type','application/json');
   if (!/Mozilla/.test(req.headers['user-agent']||'')) { res.statusCode=429; return res.end('Too Many Requests'); }
   if (syms.length>20){ res.statusCode=400; return res.end(JSON.stringify({spark:{result:null,error:{code:'Bad Request',description:'Too many symbols'}}})); }
+  if (LONG_N[range]) return res.end(JSON.stringify({spark:{result: syms.filter(s=>s!=='PLTR').map(sym=>{ const b=buildLong(sym, LONG_N[range]);
+    return {symbol:sym,response:[{meta:{currency:'USD',symbol:sym,regularMarketTime:now,gmtoffset:-18000,regularMarketPrice:b.c[b.c.length-1],
+      currentTradingPeriod:{pre:{start:open-19800,end:open},regular:{start:open,end:open+23400},post:{start:open+23400,end:open+37800}}},timestamp:b.t,indicators:{quote:[{close:b.c}]}}]}; }),error:null}}));
   const result = syms.filter(s=>s!=='PLTR').map(sym=>{ const b=build(sym);
     const meta={currency:'USD',symbol:sym,regularMarketTime:now,gmtoffset:-18000,regularMarketPrice:b.price,chartPreviousClose: range==='1d'?b.prev:b.c[0],fiftyTwoWeekHigh:Math.max(...b.c.filter(Boolean),b.price),fiftyTwoWeekLow:Math.min(...b.c.filter(Boolean),b.price),regularMarketDayHigh:Math.max(...b.intr.filter(Boolean)),regularMarketDayLow:Math.min(...b.intr.filter(Boolean)),regularMarketVolume:12345678,shortName:sym+' Inc',
       currentTradingPeriod:{pre:{start:open-19800,end:open},regular:{start:open,end:open+23400},post:{start:open+23400,end:open+37800}}};

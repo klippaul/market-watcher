@@ -17,7 +17,7 @@ using System.Threading;
 namespace TickerApp {
   public sealed class Relay : IDisposable {
     const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
-    static readonly string[] Ranges = { "1d", "5d", "1mo", "3mo", "6mo", "1y", "2y" };
+    static readonly string[] Ranges = { "1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y" };
     static readonly string[] Intervals = { "1m", "2m", "5m", "15m", "30m", "60m", "1d", "1wk" };
 
     readonly string spark, google, sec, bsky, secAgent;
