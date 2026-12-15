@@ -234,6 +234,103 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     check('demo prices cannot vouch for a new symbol, and the list cannot be emptied', /only be added while prices are live/.test(demoMsg) && await wd.locator('#sheet span.wl-chip[data-w]').count() === 5 && /Keep at least 5 stocks/.test(await wd.locator('#wl-msg').innerText()));
     await wl.close(); await wd.close();
 
+    // ── move alerts: flags in the compact ticker, settings kept in this browser, optional desktop notification
+    const over = (pg, size) => pg.evaluate(size => stockStats().filter(st => st.sigma > 0 && Math.abs(st.chg / st.sigma) >= size).map(st => st.sym).sort(), size);   // worked out here, not with the app's own helper
+    const flagged = (pg, sel) => pg.evaluate(sel => [...new Set([...document.querySelectorAll(sel)].filter(b => b.querySelector('.fl')).map(b => b.dataset.sym))].sort(), sel);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const live = async pg => { await pg.waitForSelector('#boot', { state: 'detached', timeout: 20000 }); await pg.waitForFunction(() => S.source === 'live' && Object.keys(S.stats).length > 20); await sleep(300); };
+    const al = await open(LIVE, 680, 300);
+    const w2 = await over(al, 2), tape2 = await flagged(al, '#tape-track .ti'), board2 = await flagged(al, '#board .chip');
+    const first = await al.evaluate(sym => { const b = document.querySelector(`#tape-track .ti[data-sym="${sym}"]`), st = S.stats[sym]; return { text: b.querySelector('.fl').textContent, z: Math.abs(st.z).toFixed(1) + '×', title: b.title }; }, w2[0]);
+    check('compact ticker flags every stock that moved 2 times its typical day, and no others', w2.length >= 2 && w2.length < 60 && same(tape2, w2) && same(board2, w2), { w2, tape2, board2 });
+    check('a flag shows the size of the move and explains itself on hover', first.text === first.z && /typical day/.test(first.title), first);
+    check('alerts start with flags on, 2 times, and no notifications', await al.evaluate(() => S.alerts.on && S.alerts.size === 2 && !S.alerts.notify && localStorage.getItem('ticker-alerted-v1') === null));
+    await al.setViewportSize({ width: 900, height: 30 }); await sleep(300);
+    const thin = await al.evaluate(() => { const f = document.querySelector('#tape-track .ti .fl'), r = f.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; });
+    check('a flag fits inside the thin bar', thin.top >= 0 && thin.bottom <= thin.h, thin);
+    await al.setViewportSize({ width: 1600, height: 900 }); await sleep(300);
+    check('the Alerts button shows how many stocks are flagged', await al.locator('#al-n').innerText() === String(w2.length));
+    await al.keyboard.press('a');
+    check('A opens the alert settings with the flagged stocks listed', await al.locator('#al-form').isVisible() && same(await flagged(al, '#al-list').then(() => al.evaluate(() => [...document.querySelectorAll('#al-list .al-hit')].map(b => b.dataset.sym).sort())), w2) && (await al.locator('#al-count').innerText()).startsWith(w2.length + ' stocks flagged'));
+    await al.selectOption('#al-size', '4');
+    const w4 = await over(al, 4);
+    check('raising the size flags fewer stocks and is stored', w4.length < w2.length && same(await al.evaluate(() => [...document.querySelectorAll('#al-list .al-hit')].map(b => b.dataset.sym).sort()), w4) && await al.evaluate(() => JSON.parse(localStorage.getItem('ticker-alerts-v1')).size === 4) && await al.evaluate(() => document.activeElement.id) === 'al-size', { w4 });
+    await al.keyboard.press('f'); await al.keyboard.press('Escape');
+    check('Esc closes the alert settings without triggering other shortcuts', await al.locator('#modal').isHidden() && await al.evaluate(() => document.body.className === 'mode-analysis' && !document.fullscreenElement));
+    await al.locator('[data-act="al-open"]').click(); await al.locator('#al-on').uncheck();
+    check('switching alerts off clears the count and says so', await al.locator('#al-n').isHidden() && /Alerts are off/.test(await al.locator('#al-list').innerText()) && await al.locator('#al-size').isDisabled());
+    await al.reload(); await live(al);
+    check('alert settings survive a reload', await al.evaluate(() => !S.alerts.on && S.alerts.size === 4 && !S.alerts.notify));
+    await al.setViewportSize({ width: 680, height: 300 }); await sleep(300);
+    check('with alerts off nothing is flagged in the compact ticker', await al.locator('#ticker .fl').count() === 0);
+    await al.setViewportSize({ width: 1600, height: 900 }); await sleep(300);
+    await al.keyboard.press('a'); await al.locator('#al-on').check(); await al.selectOption('#al-size', '1.5');
+    const w15 = await over(al, 1.5);
+    await al.locator(`#al-list .al-hit[data-sym="${w15[0]}"]`).click();
+    check('a flagged stock in the list opens its detailed read', await al.evaluate(() => S.selected) === w15[0] && await al.locator('#sheet .sig').count() >= 1 && await al.locator('#al-form').count() === 0);
+    await al.keyboard.press('Escape'); await al.setViewportSize({ width: 680, height: 300 }); await sleep(300);
+    check('lowering the size flags more stocks in the compact ticker', w15.length > w2.length && same(await flagged(al, '#tape-track .ti'), w15) && same(await flagged(al, '#board .chip'), w15), { n15: w15.length, n2: w2.length });
+    await al.close();
+
+    // notifications in a normal browser (the Notification API is replaced with a recorder that, like a browser, remembers the permission across reloads)
+    const noteStub = answer => { window.__notes = []; class N { constructor(t, o) { window.__notes.push({ t, b: (o && o.body) || '' }); } close() {} } N.permission = sessionStorage.getItem('perm') || 'default'; N.requestPermission = () => { if (answer === 'granted') { N.permission = 'granted'; sessionStorage.setItem('perm', 'granted'); } return Promise.resolve(answer); }; Object.defineProperty(window, 'Notification', { value: N, configurable: true, writable: true }); };
+    const nctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    await nctx.addInitScript(noteStub, 'granted');
+    const np = await nctx.newPage(); np.on('pageerror', e => errors.push(e.message));
+    await np.goto(LIVE); await live(np);
+    const quiet = await np.evaluate(() => window.__notes.length);
+    await np.keyboard.press('a'); await np.locator('#al-notify').check(); await np.waitForFunction(() => S.alerts.notify); await sleep(200);
+    const n2 = await over(np, 2);
+    let notes = await np.evaluate(() => window.__notes.slice());
+    check('nothing is announced until notifications are switched on, then the flagged stocks arrive as one notification', quiet === 0 && notes.length === 1 && notes[0].t.startsWith(n2.length + ' stocks moved 2× their typical day') && n2.slice(0, 1).every(() => /\(\d+\.\d×\)/.test(notes[0].b)), notes);
+    check('the session remembers which stocks were announced', same(await np.evaluate(() => JSON.parse(localStorage.getItem('ticker-alerted-v1')).syms.slice().sort()), n2));
+    await np.evaluate(() => refresh(true)); await sleep(200);
+    check('a refresh does not announce the same stocks again', await np.evaluate(() => window.__notes.length) === 1);
+    await np.reload(); await live(np);
+    check('a reload does not announce them again either', await np.evaluate(() => window.__notes.length === 0 && S.alerts.notify));
+    await np.keyboard.press('a'); await np.selectOption('#al-size', '1.5'); await sleep(200);
+    const extra = (await over(np, 1.5)).filter(x => !n2.includes(x));
+    notes = await np.evaluate(() => window.__notes.slice());
+    check('lowering the size announces only the newly flagged stocks', extra.length >= 1 && notes.length === 1 && (extra.length === 1 ? notes[0].t.startsWith(extra[0] + ' ') : notes[0].t.startsWith(extra.length + ' stocks moved 1.5×')) && !n2.some(x => new RegExp('\\b' + x + ' ').test(notes[0].t + ' ' + notes[0].b)), { extra, notes });
+    await np.locator('[data-act="al-test"]').click();
+    const testNote = await np.evaluate(() => window.__notes.length === 2 && /test/i.test(window.__notes[1].t)) && /Test sent/.test(await np.locator('#al-msg').innerText());
+    await np.evaluate(() => { Notification.permission = 'denied'; refresh(true); }); await sleep(300);
+    check('permission taken away later is reported instead of claiming notifications are on', /has not given this page permission/.test(await np.locator('#al-state').innerText()));
+    check('the test button sends a labelled test notification', testNote);
+    await nctx.close();
+
+    // permission refused, and simulated prices
+    const dctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    await dctx.addInitScript(noteStub, 'denied');
+    const dp = await dctx.newPage(); dp.on('pageerror', e => errors.push(e.message));
+    await dp.goto(DEMO); await dp.waitForSelector('#boot', { state: 'detached' }); await sleep(400);
+    await dp.keyboard.press('a'); await dp.locator('#al-notify').click(); await dp.waitForFunction(() => /did not give permission/.test(document.querySelector('#al-msg').textContent));
+    await dp.locator('[data-act="al-test"]').click();
+    check('refused permission leaves notifications off and says why', await dp.evaluate(() => !S.alerts.notify && !document.querySelector('#al-notify').checked && window.__notes.length === 0) && /Could not send one/.test(await dp.locator('#al-msg').innerText()));
+    await dp.evaluate(() => { Notification.permission = 'granted'; }); await dp.locator('#al-notify').check(); await dp.waitForFunction(() => S.alerts.notify);
+    await dp.evaluate(() => refresh(true)); await sleep(200);
+    check('simulated prices are flagged like any others but never announced', await dp.evaluate(() => window.__notes.length === 0 && localStorage.getItem('ticker-alerted-v1') === null) && /prices are simulated/.test(await dp.locator('#al-state').innerText()) && same(await dp.evaluate(() => [...document.querySelectorAll('#al-list .al-hit')].map(b => b.dataset.sym).sort()), await over(dp, 2)));
+    await dctx.close();
+
+    // inside the Windows window the notification goes to the host, and only while the market is open
+    const actx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    await actx.addInitScript(() => { window.__sent = []; window.chrome = window.chrome || {}; window.chrome.webview = { postMessage: m => window.__sent.push(m), addEventListener() {} }; });
+    const ap = await actx.newPage(); ap.on('pageerror', e => errors.push(e.message));
+    await ap.goto(LIVE); await live(ap);
+    await ap.evaluate(() => { for (const q of Object.values(S.quotes)) if (q.period) q.period = { regular: { start: 1, end: 2 } }; });   // pretend the session has ended
+    await ap.keyboard.press('a'); await ap.locator('#al-notify').check(); await sleep(200);
+    const shut = await ap.evaluate(() => ({ sent: window.__sent.filter(m => /^notify/.test(m)).length, on: S.alerts.notify, state: document.querySelector('#al-state').textContent }));
+    check('nothing is announced while the market is closed', shut.sent === 0 && shut.on && /market is not open/.test(shut.state), shut);
+    await ap.evaluate(() => refresh(true)); await sleep(200);
+    const a2 = await over(ap, 2);
+    let sent = await ap.evaluate(() => window.__sent.filter(m => /^notify/.test(m)));
+    const parts = (sent[0] || '').split('\n');
+    check('the Windows window is asked to show the notification once the session is open', sent.length === 1 && parts.length === 3 && parts[0] === 'notify' && parts[1].startsWith(a2.length + ' stocks moved') && parts[1].length <= 63 && parts[2].length > 0 && parts[2].length <= 255 && /Notifications are on/.test(await ap.locator('#al-state').innerText()), sent);
+    await ap.evaluate(() => refresh(true)); await ap.locator('[data-act="al-test"]').click();
+    sent = await ap.evaluate(() => window.__sent.filter(m => /^notify/.test(m)));
+    check('the host is not asked twice for the same stocks, and the test button reaches it', sent.length === 2 && /^notify\nTicker test notification\n/.test(sent[1]), sent);
+    await actx.close();
+
     // ── history feed failing while quotes work
     const p3 = await (await browser.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
     p3.on('pageerror', e => errors.push(e.message));

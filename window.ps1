@@ -142,6 +142,7 @@ namespace TickerApp {
       tray.ContextMenuStrip = menu;
       tray.MouseClick += (s, a) => { if (a.Button == MouseButtons.Left) { if (Visible && !IsIconic(Handle)) HideToTray(); else ShowFromTray(); } };
       tray.Visible = true;
+      tray.BalloonTipClicked += delegate { ShowFromTray(); };   // clicking a move alert brings the window back
 
       // While hidden, the page's own timers can be throttled, so keep the local server from idling out.
       keepAlive = new Timer();
@@ -297,6 +298,7 @@ namespace TickerApp {
     void OnMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
       string msg;
       try { msg = e.TryGetWebMessageAsString(); } catch { return; }
+      if (msg != null && msg.StartsWith("notify\n", StringComparison.Ordinal)) { Notify(msg); return; }
       switch (msg) {
         case "drag":
           if (fullScreen) return;
@@ -314,6 +316,19 @@ namespace TickerApp {
           if (!compactBounds.IsEmpty && IsBig()) Bounds = compactBounds;
           break;
       }
+    }
+
+    // "notify", then a title line, then a text line: a move alert from the page, shown as a Windows
+    // notification from the tray icon. Windows allows 63 characters of title and 255 of text.
+    void Notify(string msg) {
+      string[] part = msg.Split(new char[] { '\n' }, 3);
+      string title = part.Length > 1 ? part[1].Trim() : "";
+      string text = part.Length > 2 ? part[2].Trim() : "";
+      if (text.Length == 0) { text = title; title = "Ticker"; }
+      if (text.Length == 0) return;
+      if (title.Length > 63) title = title.Substring(0, 63);
+      if (text.Length > 255) text = text.Substring(0, 255);
+      try { tray.ShowBalloonTip(8000, title, text, ToolTipIcon.None); } catch { }
     }
 
     bool IsBig() { return ClientSize.Width >= Px(BigWidth) && ClientSize.Height >= Px(BigHeight); }

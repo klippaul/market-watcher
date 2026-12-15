@@ -93,6 +93,9 @@ svg.sp .sp-base{stroke:var(--axis);stroke-width:1}
 .chip b{font-weight:650;font-size:12.5px}
 .chip .p{font-size:11.5px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .chip .d{font-size:12px;color:var(--ink)}
+/* move alert flag: the size of an unusually large move, in multiples of that stock's typical day */
+.fl{align-self:center;font-size:.66em;font-weight:650;line-height:1.3;padding:0 .32em;border-radius:.4em;color:var(--warn-ink);border:1px solid color-mix(in srgb,var(--warn) 65%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent);font-variant-numeric:tabular-nums}
+.chip{position:relative} .chip .fl{position:absolute;top:5px;right:6px;font-size:10px;background:var(--surface)}
 
 /* ───────── analysis ───────── */
 #analysis{display:none;min-height:100vh;padding:12px 18px 26px;max-width:2300px;margin:0 auto}
@@ -223,6 +226,15 @@ button.wl-chip{padding:2px 8px;background:none;color:var(--ink2)} button.wl-chip
 .wl-none{font-size:12px;color:var(--muted)}
 .wl-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:12px;border-top:1px solid var(--grid)} .wl-foot .sp{flex:1}
 .wl-foot .go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600} .wl-foot .go:disabled{opacity:.45;cursor:default}
+.al-n{min-width:16px;padding:0 4px;border-radius:999px;background:var(--warn);color:#1a1300;font-size:10.5px;font-weight:700;line-height:16px;text-align:center}
+.al-hint{margin:6px 0 0;font-size:12px;line-height:1.45;color:var(--muted);max-width:86ch}
+.al-form{display:flex;flex-direction:column;align-items:flex-start;gap:9px;margin:14px 0 0;font-size:13px}
+.al-form label{display:flex;align-items:center;gap:7px;flex-wrap:wrap} .al-form input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent)}
+.al-form select{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--border);border-radius:6px;height:28px;padding:0 6px}
+.al-form select:focus-visible,.al-form input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.al-form .icon-btn{height:28px;padding:0 12px} .al-form .sub2{margin-left:22px}
+.al-form label.off{color:var(--muted)}
+button.wl-chip.al-hit{color:var(--ink)} button.wl-chip.al-hit i{color:var(--warn-ink);font-weight:650}
 /* sector sheet: the outlook and member stocks added below a sector's chart */
 .sec-x{margin-top:16px;padding-top:14px;border-top:1px solid var(--grid)}
 .sec-x h2{margin:0 0 2px;font-size:13.5px;font-weight:650;display:flex;align-items:center;gap:8px;flex-wrap:wrap} .sec-x h2.m{margin-top:18px}
@@ -330,6 +342,7 @@ button.wl-chip{padding:2px 8px;background:none;color:var(--ink2)} button.wl-chip
       <span id="a-src"></span>
       <button class="icon-btn" data-act="refresh" title="Refresh now (R)"><svg viewBox="0 0 16 16"><path d="M13.500 8a5.500 5.500 0 1 1-1.600-3.900M13.500 2v3h-3"/></svg>Refresh</button>
       <button class="icon-btn" data-act="wl-open" title="Add or remove watched stocks (W)"><svg viewBox="0 0 16 16"><path d="M2.500 4h7M2.500 8h7M2.500 12h4.500M12.500 7v6M9.500 10h6"/></svg>Watchlist</button>
+      <button class="icon-btn" data-act="al-open" id="al-btn" title="Flag unusually large moves in the compact ticker (A)"><svg viewBox="0 0 16 16"><path d="M4 11.500V7.500a4 4 0 0 1 8 0v4l1.200 1.500H2.800zM6.500 15h3"/></svg>Alerts<span class="al-n" id="al-n" hidden></span></button>
       <button class="icon-btn" data-act="collapse" title="Back to compact ticker (Esc or F)"><svg viewBox="0 0 16 16"><path d="M14 2L9.500 6.500M9.500 2.500v4h4M2 14l4.500-4.500M6.500 13.500v-4h-4"/></svg>Compact</button>
       <span class="win"><button class="icon-btn" data-act="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 16 16"><path d="M3 8.5h10"/></svg></button><button class="icon-btn x" data-act="quit" title="Close Ticker" aria-label="Close Ticker"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span>
     </div>
@@ -710,6 +723,7 @@ function compute() {
   S.market = marketRead();
   S.outlook = sectorOutlook();
   try { scoreUpdate(); } catch (e) { console.error(e); }
+  try { alertCheck(); } catch (e) { console.error(e); }
 }
 const stockStats = () => UNIVERSE.map(u => S.stats[u.sym]).filter(st => st && ok(st.chg));
 
@@ -1300,7 +1314,7 @@ function tapeNewsItem(n) {
 }
 
 /* ───────── render: compact ticker ───────── */
-function tapeItem(st) { return `<button class="ti" data-sym="${esc(st.sym)}" title="${esc(st.name)}${st.sector ? ' · ' + esc(st.sector.name) : ''}"><b>${esc(st.sym.replace('^', ''))}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}</button>`; }
+function tapeItem(st) { return `<button class="ti" data-sym="${esc(st.sym)}" title="${esc(st.name)}${st.sector ? ' · ' + esc(st.sector.name) : ''}${alertNote(st)}"><b>${esc(st.sym.replace('^', ''))}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}${alertFlag(st)}</button>`; }
 function chipHtml(st) { return `<button class="chip" data-sym="${esc(st.sym)}" style="${heatStyle(st.chg)}" title="${esc(st.name)} · ${fmtP(st.price)}"><b>${esc(st.sym)}</b><span class="d">${fmtPct(st.chg)}</span></button>`; }
 function renderTicker() {
   const ms = marketState(), stocks = stockStats();
@@ -1313,7 +1327,7 @@ function renderTicker() {
   track.innerHTML = items + `<span class="dup" aria-hidden="true" style="display:contents">${items}</span>`;
   const half = track.scrollWidth / 2;
   if (half > 0) { const dur = Math.round(half / 55); if (track.dataset.dur !== String(dur)) { track.style.animationDuration = dur + 's'; track.dataset.dur = dur; } }
-  $('#board').innerHTML = stocks.slice().sort((a, b) => b.chg - a.chg).map(st => `<button class="chip" data-sym="${esc(st.sym)}" style="${heatStyle(st.chg)}" title="${esc(st.name)}"><b>${esc(st.sym)}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}</button>`).join('');
+  $('#board').innerHTML = stocks.slice().sort((a, b) => b.chg - a.chg).map(st => `<button class="chip" data-sym="${esc(st.sym)}" style="${heatStyle(st.chg)}" title="${esc(st.name)}${alertNote(st)}"><b>${esc(st.sym)}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}${alertFlag(st)}</button>`).join('');
 }
 
 /* ───────── render: analysis ───────── */
@@ -1704,6 +1718,161 @@ document.addEventListener('keydown', ev => {
   if ((ev.key === 'w' || ev.key === 'W') && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.target.closest('input,textarea,select') && currentMode() === 'analysis' && !S.selected) { ev.preventDefault(); openWatchlist(); }
 }, true);
 
+/* ───────── move alerts: flag an unusually large move in the compact ticker, with an optional desktop notification ─────────
+   "Unusually large" is measured against the stock itself: today's change divided by its typical daily move (the standard
+   deviation of its last 30 sessions), the figure the tables call "Vs. typical". A stock with too little price history has
+   no such figure and is never flagged. A flag describes a move that already happened. It is not a prediction, and it
+   never feeds the leans or the scorecard. Flags follow whatever prices are on screen. Notifications are stricter: live
+   prices only, while the session is open, once per stock per session. The settings stay in this browser. */
+const ALERT_KEY = 'ticker-alerts-v1', ALERTED_KEY = 'ticker-alerted-v1', ALERT_SIZES = [1.5, 2, 2.5, 3, 4];
+function alertLoad() {
+  try { const a = JSON.parse(localStorage.getItem(ALERT_KEY) || 'null'); if (a && a.v === 1) return {v: 1, on: a.on !== false, size: ALERT_SIZES.includes(a.size) ? a.size : 2, notify: a.notify === true}; } catch (e) { /* storage blocked or unreadable */ }
+  return {v: 1, on: true, size: 2, notify: false};
+}
+function alertSave() { try { localStorage.setItem(ALERT_KEY, JSON.stringify(S.alerts)); return true; } catch (e) { return false; } }
+S.alerts = alertLoad(); S.alerting = null; S.alerted = null;
+const timesFmt = z => Math.abs(z).toFixed(1) + '×';
+const alertHit = st => !!st && S.alerts.on && st.kind === 'stock' && ok(st.z) && Math.abs(st.z) >= S.alerts.size;
+const alertHits = () => stockStats().filter(alertHit).sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
+function alertFlag(st) { return alertHit(st) ? `<span class="fl">${timesFmt(st.z)}</span>` : ''; }
+function alertNote(st) { return alertHit(st) ? ` · Moved ${timesFmt(st.z)} its typical day (flagged at ${S.alerts.size}× or more)` : ''; }
+
+// One notification per stock per session. The list of stocks already announced is kept with the session's date, so a
+// reload does not announce them again and the next session starts clean.
+function alertSeen(sess) {
+  const good = x => x && x.v === 1 && x.day === sess && Array.isArray(x.syms);
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(ALERTED_KEY) || 'null'); } catch (e) { /* storage blocked or unreadable */ }
+  const mem = good(S.alerted) ? S.alerted.syms : [];
+  return {v: 1, day: sess, syms: good(kept) ? [...new Set(kept.syms.concat(mem))] : mem.slice()};
+}
+function alertSend(title, body) {
+  const clean = t => String(t).replace(/\s+/g, ' ').trim();
+  title = clean(title); body = clean(body);
+  if (HOST) { hostSend('notify\n' + title + '\n' + body); return true; }   // the Windows window shows it from its tray icon
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+    const n = new Notification(title, {body, tag: 'ticker-move-alert'});
+    n.onclick = () => { try { window.focus(); n.close(); } catch (e) { /* nothing to focus */ } };
+    return true;
+  } catch (e) { return false; }
+}
+function alertCheck() {
+  const A = S.alerts;
+  if (!A.on || !A.notify || S.source !== 'live' || marketState().key !== 'open') return;
+  const ref = S.quotes['AAPL'] || S.quotes['^GSPC']; if (!ref) return;
+  const seen = alertSeen(dayOf(ref.time, ref.gmt));
+  const fresh = alertHits().filter(st => !seen.syms.includes(st.sym));
+  if (!fresh.length) return;
+  const one = fresh[0], line = st => `${st.sym} ${fmtPct(st.chg, 1)} (${timesFmt(st.z)})`;
+  const sent = fresh.length === 1
+    ? alertSend(`${one.sym} ${fmtPct(one.chg)}, ${timesFmt(one.z)} its typical day`, `${one.name} is at ${fmtP(one.price)}. Flagged at ${A.size}× or more.`)
+    : alertSend(`${fresh.length} stocks moved ${A.size}× their typical day or more`, fresh.slice(0, 4).map(line).join(', ') + (fresh.length > 4 ? ` and ${fresh.length - 4} more` : ''));
+  if (!sent) return;                             // not delivered (permission was taken away): try again on the next refresh
+  seen.syms = seen.syms.concat(fresh.map(st => st.sym));
+  S.alerted = seen;
+  try { localStorage.setItem(ALERTED_KEY, JSON.stringify(seen)); } catch (e) { /* remembered for this window only */ }
+}
+
+const alertOpen = () => { if (S.alerting && ($('#modal').hidden || !$('#al-form'))) S.alerting = null; return !!S.alerting; };
+function alertState() {
+  const A = S.alerts;
+  if (!A.on) return 'Alerts are off, so nothing is flagged and nothing is sent.';
+  if (!A.notify) return '';
+  if (S.source === 'demo') return 'No notifications right now, because these prices are simulated.';
+  if (S.source !== 'live') return 'No notifications right now, because these are saved prices, not live ones.';
+  if (marketState().key !== 'open') return 'No notifications right now, because the market is not open. They start again with the next session.';
+  if (!HOST && !(('Notification' in window) && Notification.permission === 'granted')) return 'No notifications right now, because the browser has not given this page permission. Untick the box and tick it again to ask.';
+  return 'Notifications are on for this session: one per stock, the first time it passes the size above.';
+}
+function alertCountText() { const n = S.alerts.on ? alertHits().length : 0; return S.alerts.on ? `${n} stock${n === 1 ? '' : 's'} flagged right now` : 'off'; }
+function alertListHtml() {
+  if (!S.alerts.on) return '<span class="wl-none">Alerts are off.</span>';
+  const hits = alertHits(), blind = stockStats().filter(st => !ok(st.z)).length;
+  return (hits.map(st => `<button type="button" class="wl-chip al-hit" data-sym="${esc(st.sym)}" title="${esc(st.name)}: open the detailed read"><b>${esc(st.sym)}</b>${pctSpan(st.chg)}<i>${timesFmt(st.z)}</i></button>`).join('')
+    || `<span class="wl-none">No watched stock has moved ${S.alerts.size}× its typical day${S.source === 'demo' ? ' in this simulated session' : ''}.</span>`)
+    + (blind ? `<span class="wl-none" id="al-blind" style="flex-basis:100%">${blind} watched stock${blind === 1 ? ' has' : 's have'} too little price history to measure, so ${blind === 1 ? 'it is' : 'they are'} never flagged.</span>` : '');
+}
+function openAlerts() { S.selected = null; S.alerting = {msg: '', bad: false}; renderAlerts('al-on'); }
+function closeAlerts() { S.alerting = null; $('#modal').hidden = true; }
+function renderAlerts(focusId) {
+  const e = S.alerting, A = S.alerts; if (!e) return;
+  $('#sheet').innerHTML = `
+    <div class="m-head"><h2>Move alerts</h2><span class="nm" id="al-count">${alertCountText()}</span><button class="icon-btn" data-act="al-close" aria-label="Close" title="Close (Esc)" style="margin-left:auto"><svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>
+    <p class="al-hint">A stock is flagged in the compact ticker when today's move is unusually large for that stock. The size is counted in multiples of its typical day (the standard deviation of its daily moves over the last 30 sessions), so a quiet stock is flagged by a smaller move than a jumpy one. The flag shows that multiple, for example <span class="fl">2.4×</span>. It describes a move that already happened. It is not a prediction and does not change any lean.</p>
+    <form class="al-form" id="al-form" autocomplete="off">
+      <label><input type="checkbox" id="al-on"${A.on ? ' checked' : ''}>Flag large moves in the compact ticker</label>
+      <label class="${A.on ? '' : 'off'}">Flag a move of at least <select id="al-size"${A.on ? '' : ' disabled'} aria-label="Size of move that is flagged">${ALERT_SIZES.map(n => `<option value="${n}"${A.size === n ? ' selected' : ''}>${n} times</option>`).join('')}</select> its typical day</label>
+      <label class="${A.on ? '' : 'off'}"><input type="checkbox" id="al-notify"${A.notify ? ' checked' : ''}${A.on ? '' : ' disabled'}>Also send a desktop notification, once per stock per session</label>
+      <button type="button" class="icon-btn sub2" data-act="al-test">Send a test notification</button>
+    </form>
+    <p class="wl-msg${e.bad ? ' bad' : ''}" id="al-msg" role="status" aria-live="polite">${esc(e.msg)}</p>
+    <p class="al-hint" id="al-state" style="margin-top:0">${esc(alertState())}</p>
+    <h3 class="sc-h" style="margin-top:14px">Flagged right now</h3>
+    <div class="wl-c" id="al-list">${alertListHtml()}</div>`;
+  $('#modal').hidden = false;
+  const f = focusId && $('#' + focusId); if (f) f.focus();
+}
+// Runs after every render: keeps the header count current and, while the sheet is open, its list (the controls are left alone).
+function alertPaint() {
+  const n = S.alerts.on ? alertHits().length : 0, badge = $('#al-n');
+  if (badge) { badge.textContent = n ? String(n) : ''; badge.hidden = !n; badge.title = n ? `${n} watched stock${n === 1 ? ' has' : 's have'} moved ${S.alerts.size}× its typical day or more` : ''; }
+  if (!alertOpen()) return;
+  $('#al-count').textContent = alertCountText(); $('#al-state').textContent = alertState(); $('#al-list').innerHTML = alertListHtml();
+}
+function alertApply(msg, bad, focusId) {
+  const saved = alertSave(), e = S.alerting;
+  if (e) { e.msg = saved ? (msg || '') : 'This browser would not store the setting (its storage is blocked or full), so it lasts only until this window closes.'; e.bad = !saved || !!bad; }
+  if (Object.keys(S.stats).length) render();
+  if (e && S.alerting === e) renderAlerts(focusId);
+  try { alertCheck(); } catch (err) { console.error(err); }
+}
+function alertAskNotify() {
+  const done = (granted, msg) => { S.alerts.notify = granted; alertApply(msg, !granted, 'al-notify'); };
+  if (HOST) return done(true, '');
+  if (!('Notification' in window)) return done(false, 'This browser has no desktop notifications, so only the flags are shown.');
+  if (Notification.permission === 'granted') return done(true, '');
+  if (Notification.permission === 'denied') return done(false, 'Notifications are blocked for this page in the browser\'s site settings. Allow them there, then tick the box again.');
+  const refused = 'The browser did not give permission, so only the flags are shown.';
+  try { Promise.resolve(Notification.requestPermission()).then(r => done(r === 'granted', r === 'granted' ? '' : refused), () => done(false, refused)); }
+  catch (err) { done(false, refused); }
+}
+function alertTest() {
+  const e = S.alerting; if (!e) return;
+  const sent = alertSend('Ticker test notification', 'This is what a move alert looks like. A real one names the stock and the size of its move.');
+  e.msg = sent ? 'Test sent. If nothing appeared, check that notifications are allowed for Ticker in the system settings and that Do Not Disturb is off.'
+    : 'Could not send one. Tick the notification box first, and allow notifications when the browser asks.';
+  e.bad = !sent; renderAlerts();
+  const b = $('#sheet [data-act="al-test"]'); if (b) b.focus();
+}
+// Like the watchlist editor, the sheet handles its own clicks and keys first.
+document.addEventListener('click', ev => {
+  if (watchOpen()) return;
+  const act = ev.target.closest('[data-act^="al-"]'), a = act && act.dataset.act;
+  if (a === 'al-open') { ev.stopPropagation(); openAlerts(); return; }
+  if (!alertOpen()) return;
+  if (ev.target.id === 'modal') { ev.stopPropagation(); closeAlerts(); return; }
+  if (!a) return;                                 // a flagged stock in the list opens its detailed read through the usual handler
+  ev.stopPropagation();
+  if (a === 'al-close') closeAlerts();
+  else if (a === 'al-test') alertTest();
+}, true);
+document.addEventListener('change', ev => {
+  if (!alertOpen() || !ev.target.closest('#al-form')) return;
+  const A = S.alerts, id = ev.target.id;
+  if (id === 'al-on') A.on = ev.target.checked;
+  else if (id === 'al-size') { const n = +ev.target.value; if (ALERT_SIZES.includes(n)) A.size = n; }
+  else if (id === 'al-notify') { if (ev.target.checked) return alertAskNotify(); A.notify = false; }
+  else return;
+  alertApply('', false, id);
+});
+document.addEventListener('submit', ev => { if (ev.target.id === 'al-form') ev.preventDefault(); });
+document.addEventListener('keydown', ev => {
+  if (watchOpen()) return;
+  if (alertOpen()) { ev.stopPropagation(); if (ev.key === 'Escape') closeAlerts(); return; }
+  if ((ev.key === 'a' || ev.key === 'A') && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.target.closest('input,textarea,select') && currentMode() === 'analysis' && !S.selected) { ev.preventDefault(); openAlerts(); }
+}, true);
+
 /* ───────── Windows host window (window.ps1): no native title bar, so the page draws its own controls ─────────
    Inside it, the page talks to the window through chrome.webview. In a normal browser none of this is active.
    Press and drag the ticker header, the thin bar, or the analysis header to move the window.
@@ -1761,6 +1930,7 @@ function collapse() {
 function render() {
   const m = currentMode();
   if (m === 'ticker') renderTicker(); else { renderAnalysis(); if (S.selected) renderDetail(); }
+  alertPaint();
   const sp = S.stats['^GSPC'];
   document.title = (sp && ok(sp.chg) ? `S&P ${ARW[dirOf(sp.chg)]}${Math.abs(sp.chg * 100).toFixed(2)}% · ` : '') + 'Ticker' + (S.source === 'demo' ? ' (demo)' : '');
 }
