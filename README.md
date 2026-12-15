@@ -95,6 +95,8 @@ The lean blends six price signals with hand-set weights (the starting rules). Th
 - If every signal keeps missing, all the weights shrink and more stocks show "No clear edge". That is the honest outcome when the signals have no edge.
 - A steady pull back toward the starting point keeps one lucky stretch from taking over.
 
+The learning also has five extra price inputs that the starting rules ignore: 11-month momentum (skipping the latest month), the past week's move, strength against its own sector over a month, the sector's 3-month trend against the S&P 500, and distance from the 1-year high. They start at a weight of zero, so they only count once the learning gives them one.
+
 **Use the learned weights for the stock leans** switches the leans over to the learned weights. While it is off, learning carries on in the background. Either way, the section compares the starting rules with the learned weights on the same live sessions. **Reset to starting rules** (two clicks) forgets what was learned. The weights are kept in this browser only. News never feeds into them.
 
 ### Simulation
@@ -104,11 +106,18 @@ The **Simulation** section tests whether the learned weights would have made mon
 1. For every past session it rebuilds the six signals from the prices known on that day, with the same code the live leans use.
 2. The older 70% of the history is practice and the newest 30% is kept unseen.
 3. Each repeat starts from what the one before it learned, practises once more on the older years, then trades the unseen years while it keeps learning, the same way it would live.
-4. Trading: at each close it buys the stocks it leans up on (and, if you choose, shorts the ones it leans down on), equal-weighted, holds them to the next close, and pays the chosen cost on every change.
+4. Inputs: the six signals alone, or with the five extra inputs.
+5. Holding period: 1 session, 1 week or 1 month. Each lean is judged and learned from on that period, and the trades are rebalanced that often.
+6. Trading: buy the stocks it leans up on (cash when there are none), buy the fifth with the highest scores (always invested), or buy the up leans and short the down ones. Positions are equal-weighted, and the chosen cost is paid on every change.
 
 The results show each repeat's hit rate on the practice and unseen years, how many leans it still made, its return and worst drop, next to the starting rules, holding every watched stock, and the S&P 500. A chart follows $1 through the unseen years. **Use these weights for the stock leans** makes the simulation's weights the starting point for live learning.
 
-Read the results with care. The watchlist is today's list, which favors stocks that did well, so holding all of them is a hard bar to beat and looks better than it would have at the time. Repeats reuse the same years. Returns are price only, without dividends, slippage or taxes. In a test run on real data in December 2026, more repeats nudged the unseen hit rate from about 50.2% to 51%. That is barely better than a coin flip, and its returns swung from repeat to repeat, sometimes above simply holding every watched stock and sometimes well below it.
+Read the results with care. The watchlist is today's list, which favors stocks that did well, so holding all of them is a hard bar to beat and looks better than it would have at the time. Repeats reuse the same years. Returns are price only, without dividends, slippage or taxes. What real data showed in December 2026 (10 years of prices, unseen stretch March 2024 to December 2026, 0.05% cost):
+
+- **Next-session calls have no edge.** No input called the next session right much more than half the time, and learning only moved the hit rate from about 50.2% to 51%. Returns swung from repeat to repeat.
+- **One-week calls with all eleven inputs did better.** Over five repeats, $1 grew to between $1.57 and $1.93, against $1.41 for holding every watched stock and $1.15 for the starting rules. The hit rate rose from 50.1% to 52.0%.
+- **It does not hold everywhere.** In a separate check on two earlier stretches, the same setup beat holding everything from late 2020 to 2023 ($1.50 against $1.28) but not from late 2017 to mid 2020 ($1.34 against $1.54). That check practised partly on years after the ones it was tested on, and it counted dividends.
+- **Two other inputs were dropped.** Daily trading volume was tested and showed no edge, so it is not used. It would also have needed a slower, per-stock price feed. News tone cannot be tested, because there is no free archive of ten years of headlines, so news stays context only.
 
 ## Where the data comes from
 
