@@ -1357,7 +1357,7 @@ function renderSim() {
     <p class="hint">The older 70% of the history is practice, and the newest 30% is kept unseen. Each repeat starts from what the one before it learned, practises once more on the older years, then trades the unseen years, still learning session by session as it would live. At each close it buys the stocks it leans up on and holds them until the next close.</p>`;
   if (!res) { el.innerHTML = head + controls; return; }
   const last = res.rounds[res.rounds.length - 1], ro = res.o, yrs = (res.nTest / 252).toFixed(1);
-  const row = (name, p, cls, trainP) => `<tr class="${cls || ''}"><td>${name}</td><td class="num">${trainP ? simHit(trainP.hit, trainP.n) : '–'}</td><td class="num">${p.n != null ? simHit(p.hit, p.n) : '–'}</td><td class="num">${simPct(p.eq - 1)}</td><td class="num">${simPct(simAnn(p.eq, res.nTest))}</td><td class="num">${simPct(p.dd)}</td></tr>`;
+  const row = (name, p, cls, trainP) => `<tr class="${cls || ''}"><td>${name}</td><td class="num">${trainP ? simHit(trainP.hit, trainP.n) : '–'}</td><td class="num">${p.n != null ? simHit(p.hit, p.n) : '–'}</td><td class="num">${p.n != null ? p.n.toLocaleString('en-US') : '–'}</td><td class="num">${simPct(p.eq - 1)}</td><td class="num">${simPct(simAnn(p.eq, res.nTest))}</td><td class="num">${simPct(p.dd)}</td></tr>`;
   const beat = last.test.eq - res.bench.all.eq, beatRules = last.test.eq - res.base.eq;
   const learnedHit = last.test.n ? last.test.hit / last.test.n : null, baseHit = res.base.n ? res.base.hit / res.base.n : null;
   const lead = `Over the unseen ${simYear(res.mid)} to ${simYear(res.to)} stretch (${yrs} years, ${res.stocks} stocks), the learned weights ${last.test.eq >= 1 ? 'grew' : 'shrank'} $1 to $${last.test.eq.toFixed(2)}, ` +
@@ -1370,7 +1370,7 @@ function renderSim() {
     <p class="sim-lead" id="sim-lead">${lead}</p>
     <div class="sim-grid"><div>${simChart(res)}</div>
       <div><h3 class="sc-h" style="margin-top:0">Each repeat <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">(did more practice help on the unseen years?)</span></h3>
-      <table class="sc-t" id="sim-rounds"><thead><tr><th>Run</th><th class="num" title="Share of leans that were right in the practice years">Practice right</th><th class="num" title="Share of leans that were right in the unseen years">Unseen right</th><th class="num">Unseen return</th><th class="num">Per year</th><th class="num" title="Worst fall from a peak">Max drop</th></tr></thead><tbody>
+      <table class="sc-t" id="sim-rounds"><thead><tr><th>Run</th><th class="num" title="Share of leans that were right in the practice years">Practice right</th><th class="num" title="Share of leans that were right in the unseen years">Unseen right</th><th class="num" title="Up or down leans made in the unseen years. Fewer means the model became more cautious.">Leans</th><th class="num">Unseen return</th><th class="num">Per year</th><th class="num" title="Worst fall from a peak">Max drop</th></tr></thead><tbody>
         ${row('Starting rules', res.base, 'all')}
         ${res.rounds.map(r => row(`Repeat ${r.r}`, r.test, r === last ? 'all' : '', r.train)).join('')}
         ${row('Hold every watched stock', Object.assign({n: null}, res.bench.all), 'bm')}${row('S&amp;P 500', Object.assign({n: null}, res.bench.mkt), 'bm')}</tbody></table>

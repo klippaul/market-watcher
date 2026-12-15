@@ -6,7 +6,8 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 ## Ground rules
 
 - Stay lightweight: one `index.html`, no dependencies, no build step, no accounts or API keys.
-- News stays context. It is shown beside the leans and never becomes an input to them or to the scorecard.
+- News stays context. It is shown beside the leans and never becomes an input to them, to the scorecard, or to the learning.
+- The simulation stays separate from the live scorecard. Replayed results are never mixed into the live record.
 - Every prediction keeps its "speculative, not financial advice" label and its counterpoints.
 - Never invent data. If something cannot be computed, say so in the interface.
 - `tests/run.sh` must pass, and new behavior gets a new check.
@@ -23,11 +24,11 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 ## Ideas that need a decision first
 
 - Commentary written by Claude on top of the rule-based leans. Needs an Anthropic API key from the owner.
-- Backtest the leans over the past year of prices, so the scorecard has something to show on day one instead of filling in one session at a time. Needs a decision because it replays the rules on history, which is a different claim from a live record.
 - A second price source as a backup to Yahoo. Every free one tried so far needs an API key.
 
 ## Done
 
+- [x] Learning and simulation: the six signal weights learn from each scored session, and a simulation replays up to 10 years of real prices, practising on the older years and trading the unseen ones, against the starting rules, every watched stock and the S&P 500. The live scorecard stays separate from the replay.
 - [x] Move alerts: a stock is flagged in the compact ticker when its move passes a chosen multiple of its typical day, with an optional desktop notification (once per stock per session, live prices only).
 - [x] Compact ticker and full-screen analysis in one window.
 - [x] Biggest movers, sector performance, predicted next moves with counterpoints.
