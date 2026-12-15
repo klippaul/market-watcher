@@ -21,7 +21,7 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Upstream = 'https://query1.finance.yahoo.com/v7/finance/spark'
 $UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 $IdleSeconds = 180
-$Ranges = @('1d', '5d', '1mo', '3mo', '6mo', '1y', '2y')
+$Ranges = @('1d', '5d', '1mo', '3mo', '6mo', '1y', '2y', '5y', '10y')
 $Intervals = @('1m', '2m', '5m', '15m', '30m', '60m', '1d', '1wk')
 # News: only these three fixed upstreams are relayed, so the server is never an open proxy.
 $NewsTest = $env:TICKER_NEWS_UPSTREAM

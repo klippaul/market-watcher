@@ -75,6 +75,8 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     check('sector outlook shows picks with Why and But', await p.locator('#a-outlook .pick').count() >= 3 && await p.locator('#a-outlook .pick p.but').count() === await p.locator('#a-outlook .pick').count());
     check('sector outlook has horizon counterpoints', await p.locator('#a-outlook .ol-cav li').count() >= 6);
     check('full statistics table lists the watchlist', await p.locator('.full tbody tr').count() >= 60);
+    await p.locator('[data-act="sim-run"]').click(); await sleep(200);
+    check('the simulation refuses to run on simulated prices', /needs real price history/.test(await p.locator('#sim-msg').innerText()) && !(await p.evaluate(() => S.sim.res)));
     check('scorecard records nothing from simulated prices and says so', await p.evaluate(() => localStorage.getItem('ticker-score-v1')) === null && /simulated/.test(await p.locator('#a-score').innerText()) && /none yet/.test(await p.locator('#a-track').innerText()));
     await p.screenshot({ path: path.join(shots, 'analysis.png'), fullPage: true });
     await p.locator('#a-movers tbody tr').first().click(); await p.waitForSelector('#sheet .chart svg');
@@ -153,7 +155,7 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
 
     // ── prediction scorecard: today's leans are recorded, and an earlier session's leans are scored against the next close
     const rec = await p.evaluate(() => { const sc = scoreLoad(), days = Object.keys(sc.open), o = sc.open[days[0]] || { r: {} }, rows = Object.values(o.r);
-      return { days: days.length, rows: rows.length, shape: rows.every(r => r.length === 8 && r[1] > 0 && Math.abs(r[0]) <= 1), market: !!o.m, scored: sc.days.length }; });
+      return { days: days.length, rows: rows.length, shape: rows.every(r => r.length === 10 && r[1] > 0 && Math.abs(r[0]) <= 1 && Array.isArray(r[8]) && r[8].length === 6 && Array.isArray(r[9])), market: !!o.m, scored: sc.days.length }; });
     check('scorecard records the session\'s leans from live prices', rec.days === 1 && rec.rows >= 60 && rec.shape && rec.market && rec.scored === 0, rec);
     check('scorecard says it is waiting for the next close', /Waiting for the next close: \d+ leans/.test(await p.locator('#sc-wait').innerText()));
     // Plant leans for the session two bars back (the next bar is a finished session): alternate up and down, with only the Trend signal active.
@@ -161,7 +163,7 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
       const sc = scoreLoad(), r = {}, exp = { n: 0, hit: 0, up: 0, trend: 0 }; let day = null, i = 0;
       for (const u of UNIVERSE) { const d = S.daily[u.sym], q = S.quotes[u.sym]; if (!d || !q || d.c.length < 5) continue;
         const k = d.c.length - 3, base = d.c[k], next = d.c[k + 1], dir = i++ % 2 ? 1 : -1, moved = Math.sign(next - base);
-        day = dayOf(d.t[k], q.gmt); r[u.sym] = [dir, base, 1, 0, 0, 0, 0, 0];
+        day = dayOf(d.t[k], q.gmt); r[u.sym] = [dir, base, 1, 0, 0, 0, 0, 0, [1, 0, 0, 0, 0, 0], [dir, -dir]];
         if (moved) { exp.n++; if (moved === dir) exp.hit++; if (moved > 0) { exp.up++; exp.trend++; } } }
       const g = S.daily['^GSPC']; sc.open[day] = { at: 1, m: [1, g.c[g.c.length - 3]], r };
       localStorage.setItem('ticker-score-v1', JSON.stringify(sc)); exp.day = day; exp.mkt = Math.sign(g.c[g.c.length - 2] - g.c[g.c.length - 3]); return exp; });
@@ -172,6 +174,63 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     const pct = Math.round(want.hit / want.n * 100) + '%';
     check('scorecard shows the hit rate, the per-signal table and its counterpoints', (await p.locator('#sc-stats').innerText()).includes(`${pct} (${want.hit} of ${want.n})`) && await p.locator('#sc-signals tbody tr').count() === 7 && await p.locator('#sc-days tbody tr').count() === 1 && await p.locator('#a-score .ol-cav li').count() >= 3);
     check('track record is shown next to the predictions', (await p.locator('#a-track').innerText()).includes(`${pct} of ${want.n} scored leans`));
+
+    // ── learning: the starting rules are the learner's starting point, and a scored session teaches it once
+    const lr = await p.evaluate(() => { const L = learnLoad(), sc = scoreLoad().days[0];
+      return { days: L.days, w0: L.w[0], sum: L.w.reduce((a, x) => a + Math.abs(x), 0), lr: sc.lr, use: L.use }; });
+    check('a scored session teaches the learner once: Trend counts more when it was right more often', lr.days === 1 && (want.trend > want.n - want.trend ? lr.w0 > 0.22 : lr.w0 < 0.22) && !lr.use, { lr, want });
+    check('the scorecard compares the starting rules with the learned weights on the same leans', lr.lr && lr.lr[0][0] === want.n && lr.lr[0][1] === want.hit && lr.lr[1][1] === want.n - want.hit, lr);
+    await p.evaluate(() => refresh(true)); await sleep(800);
+    check('the same session is never learned twice', await p.evaluate(() => learnLoad().days) === 1);
+    const rulesSame = await p.evaluate(() => { let bad = [], n = 0;
+      for (const u of UNIVERSE) { const pr = S.pred[u.sym]; if (!pr) continue; n++;
+        const vec = SCORE_SIGNALS.map(nm => { const g = pr.signals.find(x => x.name === nm); return g ? g.score : null; });
+        if (Math.abs(learnRead(BASE_W, vec) - pr.score) > 1e-12) bad.push(u.sym); }
+      return { n, bad }; });
+    check('with the starting weights the learner reproduces every live lean exactly', rulesSame.n >= 60 && rulesSame.bad.length === 0, rulesSame);
+    const unit = await p.evaluate(() => {   // signal 1 is always right, signal 4 always wrong, the rest are noise
+      const r = rng(5); let w = BASE_W.slice();
+      for (let d = 0; d < 400; d++) { const obs = []; for (let k = 0; k < 40; k++) { const y = r() < 0.5 ? 1 : -1, v = [y * r(), r() * 2 - 1, r() * 2 - 1, -y * r(), r() * 2 - 1, r() * 2 - 1]; obs.push([v, y]); } w = learnStep(w, obs); }
+      return w.concat([0]).slice(0, 6); });
+    check('the learner raises a signal that keeps being right, reverses one that keeps being wrong, and leaves noise near where it was', unit[0] > 0.3 && unit[3] < 0 && [1, 2, 4, 5].every(i => Math.abs(unit[i]) < [0.22, 0.18, 0.22, 0.20, 0.10, 0.08][i] * 1.2), unit);
+    await p.locator('#ln-use').check(); await sleep(300);
+    const on = await p.evaluate(() => { const pr = S.pred.AAPL; return { use: learnLoad().use, raw: pr.signals.every(s => s.raw != null), w: pr.signals.find(s => s.name === 'Trend').weight, lw: S.learn.w[0] }; });
+    check('switching the learned weights on applies them to the stock leans', on.use && on.raw && Math.abs(on.w - Math.abs(on.lw)) < 1e-12, on);
+    await p.evaluate(() => { S.learn.w = [-0.3, 0.2, 0.2, 0.15, 0.1, 0.05]; learnSave(); compute(); render(); });
+    const flip = await p.evaluate(() => { const pr = Object.values(S.pred).find(x => x && x.signals.some(s => s.name === 'Trend' && s.flip && Math.abs(s.raw) >= 0.08)); const t = pr && pr.signals.find(s => s.name === 'Trend');
+      return !!t && t.score === -t.raw && /read in reverse/.test(t.reading) && /wrong way/.test(t.arg); });
+    check('a signal learned below zero is read in reverse, and the lean says so', flip);
+    check('the Learning card shows the weights and the live comparison', await p.locator('#ln-w tbody tr').count() === 6 && /Starting rules were right/.test(await p.locator('#ln-cmp').innerText()) && /read in reverse/.test(await p.locator('#ln-w').innerText()));
+    await p.locator('[data-act="ln-reset"]').click(); const stillW = await p.evaluate(() => learnLoad().w[0]);
+    await p.locator('[data-act="ln-reset"]').click(); await sleep(200);
+    check('resetting the learning takes two clicks and goes back to the starting rules', stillW === -0.3 && await p.evaluate(() => { const L = learnLoad(); return !L.use && L.days === 0 && L.w.every((x, i) => x === BASE_W[i]); }));
+
+    // ── simulation: the replayed statistics match the live ones, and a run produces practice and unseen results
+    const replay = await p.evaluate(() => { const bad = [], mk = simStats(S.stats['^GSPC'].series).pop(); let n = 0;
+      for (const u of UNIVERSE) { const st = S.stats[u.sym]; if (!st || !S.pred[u.sym]) continue; n++;
+        const x = simStats(st.series).pop(), e = S.stats[u.sector.etf], sx = e ? simStats(e.series).pop() : null;
+        for (const k of ['sigma', 'z', 'ma50', 'ma200', 'ret5', 'ret21', 'rsi']) if (!(x[k] == null && st[k] == null) && !(Math.abs(x[k] - st[k]) < 1e-9 * Math.max(1, Math.abs(st[k])))) bad.push(u.sym + ':' + k);
+        const pr = predict(Object.assign({sym: u.sym, kind: 'stock', sector: u.sector}, x), {mk, sec: sx});
+        if (Math.abs(pr.score - S.pred[u.sym].score) > 1e-9) bad.push(u.sym + ':score'); }
+      return { n, bad: bad.slice(0, 8) }; });
+    check('the simulation rebuilds exactly the statistics and leans the live view computes', replay.n >= 60 && replay.bad.length === 0, replay);
+    await p.locator('#a-sim').scrollIntoViewIfNeeded();
+    await p.selectOption('#sim-rounds', '3'); await p.locator('[data-act="sim-run"]').click();
+    await p.waitForFunction(() => S.sim.res || /could not/.test(S.sim.msg), null, { timeout: 60000 });
+    const sim = await p.evaluate(() => { const r = S.sim.res; if (!r) return { msg: S.sim.msg };
+      const last = r.rounds[r.rounds.length - 1];
+      return { rounds: r.rounds.length, nTest: r.nTest, nTrain: r.nTrain, len: [r.T.length, last.test.curve.length, r.base.curve.length, r.bench.all.curve.length], fin: [last.test.eq, r.base.eq, r.bench.all.eq, r.bench.mkt.eq].every(x => isFinite(x) && x > 0),
+        split: Math.abs(r.nTrain / (r.nTrain + r.nTest) - 0.7) < 0.01, practiceUp: r.rounds.map(x => x.train.hit / x.train.n) }; });
+    check('a 5-year simulation runs 3 repeats on practice and unseen years', sim.rounds === 3 && sim.nTrain > 500 && sim.nTest > 200 && sim.split && sim.fin && new Set(sim.len).size === 1 && sim.len[0] === sim.nTest + 1, sim);
+    check('the simulation shows its result, each repeat, a chart, what it learned, and counterpoints', /grew|shrank/.test(await p.locator('#sim-lead').innerText()) && await p.locator('#sim-rounds tbody tr').count() === 6 && await p.locator('#sim-chart path.ln').count() === 4 && await p.locator('#sim-w tbody tr').count() === 6 && await p.locator('#a-sim .ol-cav li').count() >= 4);
+    await p.locator('#sim-chart #sim-hit').hover(); await sleep(100);
+    check('hovering the simulation chart shows all four values for that day', await p.locator('#tip .r').count() === 4);
+    await p.locator('#a-sim').screenshot({ path: path.join(shots, 'simulation.png') });
+    await p.locator('[data-act="sim-use"]').click(); await sleep(300);
+    const used = await p.evaluate(() => { const L = learnLoad(); return L.use && /simulation/.test(L.from) && L.w.every((x, i) => x === S.sim.res.final[i]); });
+    check('the simulated weights can be used for the live leans, and the Learning card says where they came from', used && /simulation/.test(await p.locator('#ln-status').innerText()) && await p.locator('[data-act="sim-use"]').isDisabled());
+    await p.locator('#a-learn').screenshot({ path: path.join(shots, 'learning.png') });
+    await p.evaluate(() => { S.learn = learnFresh(); learnSave(); compute(); render(); });
     await p.screenshot({ path: path.join(shots, 'scorecard.png'), fullPage: true });
     await stopMock();
     await p.evaluate(() => refresh(true)); await sleep(2500);

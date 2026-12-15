@@ -86,6 +86,30 @@ The scorecard is the model's real track record, kept next to its claims. While t
 - It keeps about a year of per-session totals, not every individual lean.
 - A few sessions prove nothing. Stocks move together, so the number of sessions matters much more than the number of leans, and a good stretch is not a reason to trade on the leans.
 
+### Learning
+
+The lean blends six price signals with hand-set weights (the starting rules). The **Learning** section keeps its own copy of those weights and adjusts it after every scored session:
+
+- A signal that pointed the way the stock then moved gains weight. One that pointed the wrong way loses it, and confident misses move it the most.
+- A signal that keeps pointing the wrong way can drop below zero. It then counts the other way, and the lean says so ("read in reverse").
+- If every signal keeps missing, all the weights shrink and more stocks show "No clear edge". That is the honest outcome when the signals have no edge.
+- A steady pull back toward the starting point keeps one lucky stretch from taking over.
+
+**Use the learned weights for the stock leans** switches the leans over to the learned weights. While it is off, learning carries on in the background. Either way, the section compares the starting rules with the learned weights on the same live sessions. **Reset to starting rules** (two clicks) forgets what was learned. The weights are kept in this browser only. News never feeds into them.
+
+### Simulation
+
+The **Simulation** section tests whether the learned weights would have made money, using 2, 5 or 10 years of real daily closes for the watched stocks:
+
+1. For every past session it rebuilds the six signals from the prices known on that day, with the same code the live leans use.
+2. The older 70% of the history is practice and the newest 30% is kept unseen.
+3. Each repeat starts from what the one before it learned, practises once more on the older years, then trades the unseen years while it keeps learning, the same way it would live.
+4. Trading: at each close it buys the stocks it leans up on (and, if you choose, shorts the ones it leans down on), equal-weighted, holds them to the next close, and pays the chosen cost on every change.
+
+The results show each repeat's hit rate on the practice and unseen years, how many leans it still made, its return and worst drop, next to the starting rules, holding every watched stock, and the S&P 500. A chart follows $1 through the unseen years. **Use these weights for the stock leans** makes the simulation's weights the starting point for live learning.
+
+Read the results with care. The watchlist is today's list, which favors stocks that did well, so holding all of them is a hard bar to beat and looks better than it would have at the time. Repeats reuse the same years. Returns are price only, without dividends, slippage or taxes. In a test run on real data in December 2026, more repeats nudged the unseen hit rate from about 50.2% to 51%. That is barely better than a coin flip, and its returns swung from repeat to repeat, sometimes above simply holding every watched stock and sometimes well below it.
+
 ## Where the data comes from
 
 Prices come from Yahoo Finance's public chart feed, which needs no API key. It is an unofficial feed: quotes can lag, and Yahoo could change or limit it at any time.
