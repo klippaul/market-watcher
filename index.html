@@ -752,7 +752,7 @@ const stockStats = () => UNIVERSE.map(u => S.stats[u.sym]).filter(st => st && ok
 function finishRead(signals, extra) {
   let ws = 0, tot = 0;
   signals.forEach(s => { s.score = clamp(s.score, -1, 1); ws += s.weight; tot += s.score * s.weight; });
-  const score = ws ? tot / ws : 0;
+  const score = ws ? clamp(tot / (signals.den || ws), -1, 1) : 0;   // den: the learned weights keep the starting rules' scale
   const dir = score > 0.12 ? 1 : score < -0.12 ? -1 : 0;
   const a = Math.abs(score);
   const conviction = !dir ? 'No clear edge' : a < 0.3 ? 'Low conviction' : a < 0.5 ? 'Moderate conviction' : 'Stronger than usual';
@@ -1047,51 +1047,51 @@ const scoreDay = d => new Date(d * 864e5).toLocaleDateString('en-US', {weekday: 
 const ratePct = (hit, n) => n ? Math.round(hit / n * 100) + '%' : '–';
 
 /* ───────── learning: how much each signal counts, adjusted by how its past calls turned out ─────────
-   The lean is a weighted blend of six signals. The starting rules fix those weights by hand. Learning keeps one more set
-   of weights and nudges it after every scored session: a signal that pointed the right way gains weight, one that pointed
-   the wrong way loses it, and confident misses move it most (online logistic regression on next-session direction).
-   A weight can go below zero, which means the signal has been reading backwards and now counts the other way. A steady
-   pull back toward the starting rules keeps one lucky week from taking over. The weights always add up to 1 (by size), so
-   learning changes how much each signal counts, not how bold the leans are. News never enters this. */
+   The lean is a weighted blend of six signals, and the starting rules set those weights by hand. Learning keeps its own
+   copy and nudges it after every scored session (online logistic regression on next-session direction): a signal that
+   pointed the right way gains weight, one that pointed the wrong way loses it, and confident misses move it most. A weight
+   can go below zero, which means the signal has been reading backwards and now counts the other way. Weights are not
+   rescaled to add up to anything: if every signal keeps missing, they all shrink and the leans turn cautious ("No clear
+   edge"), which is the honest result. A steady pull toward an anchor (the starting rules, or weights taken from a
+   simulation) keeps one lucky week from taking over. News never enters this. */
 const LEARN_KEY = 'ticker-learn-v1';
 const BASE_W = [0.22, 0.18, 0.22, 0.20, 0.10, 0.08];   // the starting rules, in SCORE_SIGNALS order (the weights in predict())
-const LEARN = {k: 0.88, lr: 0.05, pull: 0.05, lo: -0.5, hi: 0.8, keep: 120};
+const LEARN = {k: 0.88, lr: 0.05, pull: 0.05, lo: -0.6, hi: 0.9, keep: 120};
 const leanDir = s => s > 0.12 ? 1 : s < -0.12 ? -1 : 0;   // the same thresholds as finishRead()
-function learnFresh() { return {v: 1, w: BASE_W.slice(), use: false, days: 0, n: 0, last: 0, from: 'rules', at: 0, hist: []}; }
+function learnFresh() { return {v: 1, w: BASE_W.slice(), a: BASE_W.slice(), use: false, days: 0, n: 0, last: 0, from: 'rules', at: 0, hist: []}; }
 function learnLoad() {
-  try { const m = JSON.parse(localStorage.getItem(LEARN_KEY) || 'null'); if (m && m.v === 1 && Array.isArray(m.w) && m.w.length === 6 && m.w.every(ok)) return Object.assign(learnFresh(), m); } catch (e) { /* storage blocked or unreadable */ }
+  const good = w => Array.isArray(w) && w.length === 6 && w.every(ok);
+  try { const m = JSON.parse(localStorage.getItem(LEARN_KEY) || 'null'); if (m && m.v === 1 && good(m.w)) { const L = Object.assign(learnFresh(), m); if (!good(L.a)) L.a = BASE_W.slice(); return L; } } catch (e) { /* storage blocked or unreadable */ }
   return learnFresh();
 }
 function learnSave() { try { localStorage.setItem(LEARN_KEY, JSON.stringify(S.learn)); } catch (e) { /* storage full or blocked */ } }
-// The lean score for one stock's six signal readings (null = not available), under weights w. With BASE_W this is exactly the starting rules' score.
+// The lean score for one stock's six signal readings (null = not available) under weights w, on the starting rules' scale.
+// With BASE_W this is exactly the starting rules' score.
 function learnRead(w, vec) {
   let num = 0, den = 0;
-  for (let i = 0; i < 6; i++) if (vec[i] != null) { num += w[i] * vec[i]; den += Math.abs(w[i]); }
-  return den > 1e-9 ? clamp(num / den, -1, 1) : 0;
+  for (let i = 0; i < 6; i++) if (vec[i] != null) { num += w[i] * vec[i]; den += BASE_W[i]; }
+  return den > 0 ? clamp(num / den, -1, 1) : 0;
 }
-// One learning step from one session: obs = [[readings, moved (+1 up / -1 down)], ...]. Returns the new weights.
-function learnStep(w, obs, lr) {
-  const g = [0, 0, 0, 0, 0, 0], K = LEARN.k; let m = 0;
+// One learning step from one session: obs = [[readings, moved (+1 up / -1 down)], ...], anchor = where the pull goes.
+function learnStep(w, obs, anchor, lr) {
+  const g = [0, 0, 0, 0, 0, 0], K = LEARN.k, A = anchor || BASE_W; let m = 0;
   for (const [vec, y] of obs) {
     if (!y) continue;
-    let num = 0, den = 0;
-    for (let i = 0; i < 6; i++) if (vec[i] != null) { num += w[i] * vec[i]; den += Math.abs(w[i]); }
-    if (den < 1e-9) continue;
-    const s = num / den, err = (y > 0 ? 1 : 0) - 1 / (1 + Math.exp(-K * s));   // how wrong the model's odds were
-    for (let i = 0; i < 6; i++) if (vec[i] != null) g[i] += err * K * (vec[i] - s * Math.sign(w[i])) / den;
+    let den = 0; for (let i = 0; i < 6; i++) if (vec[i] != null) den += BASE_W[i];
+    if (!den) continue;
+    const err = (y > 0 ? 1 : 0) - 1 / (1 + Math.exp(-K * learnRead(w, vec)));   // how wrong the model's odds were
+    for (let i = 0; i < 6; i++) if (vec[i] != null) g[i] += err * K * vec[i] / den;
     m++;
   }
   if (!m) return w.slice();
   const a = lr == null ? LEARN.lr : lr;
-  const out = w.map((x, i) => clamp(x + a * (g[i] / m - LEARN.pull * (x - BASE_W[i])), LEARN.lo, LEARN.hi));
-  const tot = out.reduce((t, x) => t + Math.abs(x), 0);
-  return tot > 1e-9 ? out.map(x => x / tot) : BASE_W.slice();
+  return w.map((x, i) => clamp(x + a * (g[i] / m - LEARN.pull * (x - A[i])), LEARN.lo, LEARN.hi));
 }
 // Called by the scorecard when a live session is scored. Each session teaches the model once, even with two windows open.
 function learnFromSession(day, obs) {
   const L = learnLoad();
   if (!obs.length || day <= L.last) return;
-  L.w = learnStep(L.w, obs); L.days++; L.n += obs.length; L.last = day; L.at = Date.now();
+  L.w = learnStep(L.w, obs, L.a); L.days++; L.n += obs.length; L.last = day; L.at = Date.now();
   L.hist.push([day, L.w.map(x => +x.toFixed(4))]); if (L.hist.length > LEARN.keep) L.hist = L.hist.slice(-LEARN.keep);
   S.learn = L; learnSave();
 }
@@ -1099,14 +1099,15 @@ function learnFromSession(day, obs) {
 function learnApply(sig, st) {
   const L = S.learn;
   if (!L || !L.use || st.kind !== 'stock') return sig;
+  sig.den = 0;
   sig.forEach(s => {
-    const i = SCORE_SIGNALS.indexOf(s.name); if (i < 0) return;
-    s.raw = s.score; s.weight = Math.abs(L.w[i]);
+    const i = SCORE_SIGNALS.indexOf(s.name); if (i < 0) { sig.den += s.weight; return; }
+    sig.den += BASE_W[i]; s.raw = s.score; s.weight = Math.abs(L.w[i]);
     if (L.w[i] < 0) { s.score = -s.score; s.flip = true; s.reading += ' · read in reverse'; if (s.arg) s.arg += ' Past results say this signal has tended to point the wrong way, so the learned model reads it in reverse.'; }
   });
   return sig;
 }
-const learnWord = (b, w) => w < -0.005 ? 'read in reverse' : w > b * 1.25 ? 'counts more' : w < b * 0.75 ? 'counts less' : 'about the same';
+const learnWord = (b, w) => w < -0.005 ? 'read in reverse' : Math.abs(w) < 0.02 ? 'barely counts' : w > b * 1.25 ? 'counts more' : w < b * 0.75 ? 'counts less' : 'about the same';
 function renderLearn() {
   const el = $('#a-learn'); if (!el) return;
   const L = S.learn, t = scoreTotals();
@@ -1117,10 +1118,10 @@ function renderLearn() {
       <div title="The same sessions, with the hand-set weights"><span>Starting rules were right</span><b>${ratePct(t.lr[0][1], t.lr[0][0])} <small>(${t.lr[0][1]} of ${t.lr[0][0]})</small></b></div>
       <div title="The same sessions, with the weights as they stood when each lean was made"><span>Learned weights were right</span><b>${ratePct(t.lr[1][1], t.lr[1][0])} <small>(${t.lr[1][1]} of ${t.lr[1][0]})</small></b></div>
       <div><span>Sessions compared</span><b>${t.lrDays}</b></div></div>` : '';
-  const bar = (w) => `<span class="mb wbar" role="img" aria-label="weight ${w.toFixed(2)}">${Math.abs(w) > 0.004 ? `<i class="${w > 0 ? 'u' : 'dn'}" style="width:${(Math.min(0.8, Math.abs(w)) / 0.8 * 50).toFixed(1)}%"></i>` : ''}</span>`;
+  const bar = (w) => `<span class="mb wbar" role="img" aria-label="weight ${w.toFixed(2)}">${Math.abs(w) > 0.004 ? `<i class="${w > 0 ? 'u' : 'dn'}" style="width:${(Math.min(LEARN.hi, Math.abs(w)) / LEARN.hi * 50).toFixed(1)}%"></i>` : ''}</span>`;
   el.innerHTML = `<h2>Learning <span class="sub">how much each signal counts, adjusted by how its calls turned out</span>
       <span class="sp-r"><button class="icon-btn" data-act="ln-reset" title="Forget what was learned and go back to the hand-set weights">${Date.now() - (S.learnAsk || 0) < 6000 ? 'Click again to reset' : 'Reset to starting rules'}</button></span></h2>
-    <p class="hint">After each scored session, signals that pointed the right way gain weight and signals that pointed the wrong way lose it, most of all when a confident call missed. A signal that keeps reading backwards can end up below zero, which means it now counts the other way. A steady pull toward the starting rules keeps one lucky stretch from taking over.</p>
+    <p class="hint">After each scored session, signals that pointed the right way gain weight and signals that pointed the wrong way lose it, most of all when a confident call missed. A signal that keeps reading backwards can end up below zero, which means it now counts the other way. If every signal keeps missing, they all shrink and more stocks show no clear edge. A steady pull toward the starting point keeps one lucky stretch from taking over.</p>
     <label class="ln-use"><input type="checkbox" id="ln-use"${L.use ? ' checked' : ''}> Use the learned weights for the stock leans <span class="muted">(${L.use ? 'on: every stock lean, the ticker and the scorecard use them' : 'off: leans use the starting rules, and learning carries on in the background'})</span></label>
     <p class="ln-status" id="ln-status">${status}</p>
     <div class="sc-grid"><div><h3>Weights</h3>
@@ -1226,7 +1227,7 @@ async function simBuild(A, progress) {
   return days;
 }
 // One pass over a run of sessions with weights w. learn: keep learning after each session, as live does.
-function simPass(days, w0, learn, o, keepCurve) {
+function simPass(days, w0, learn, o, keepCurve, anchor) {
   let w = w0.slice(), eq = 1, peak = 1, dd = 0, n = 0, hit = 0, held = 0, prevPos = new Map();
   const curve = keepCurve ? [1] : null, sg = SCORE_SIGNALS.map(() => [0, 0]);
   for (const d of days) {
@@ -1247,7 +1248,7 @@ function simPass(days, w0, learn, o, keepCurve) {
     eq *= 1 + ret - turn * o.cost / 1e4;
     peak = Math.max(peak, eq); dd = Math.min(dd, eq / peak - 1);
     if (curve) curve.push(eq);
-    if (learn) w = learnStep(w, lessons);
+    if (learn) w = learnStep(w, lessons, anchor);
   }
   return {w, eq, dd, n, hit, held, days: days.length, curve, sg};
 }
@@ -1280,16 +1281,16 @@ async function simRun() {
     say('Practising and testing…'); await new Promise(r => setTimeout(r, 0));
     const base = simPass(test, BASE_W, false, o, true), bench = simBench(test), rounds = [];
     let w = BASE_W.slice(), last = null;
-    for (let r = 1; r <= o.rounds; r++) {
-      const tr = simPass(train, w, true, o, false);
+    for (let r = 1; r <= o.rounds; r++) {   // each repeat starts from, and is anchored to, what the one before it learned
+      const tr = simPass(train, w, true, o, false, w);
       w = tr.w;
-      last = simPass(test, w, true, o, r === o.rounds);
+      last = simPass(test, w, true, o, r === o.rounds, w);
       rounds.push({r, w: w.slice(), train: tr, test: last});
       say(`Practising and testing… repeat ${r} of ${o.rounds}`); await new Promise(r2 => setTimeout(r2, 0));
     }
     const trainSig = simPass(train, BASE_W, false, o, false).sg;
     sm.res = {o, at: Date.now(), from: train[0].t, mid: test[0].t, to: test[test.length - 1].t, nTrain: train.length, nTest: test.length, stocks: data.stocks,
-      base, bench, rounds, final: last.w, trainSig, T: [test[0].t].concat(test.map(d => d.t2))};
+      base, bench, rounds, final: last.w, anchor: w, trainSig, T: [test[0].t].concat(test.map(d => d.t2))};
     sm.msg = '';
   } catch (e) {
     sm.msg = 'The simulation could not run: ' + (e && e.message || e) + (/HTTP 400/.test(String(e && e.message)) ? ' The local server may be an older version that only allows two years of history. Restart Ticker, or choose 2 years.' : '');
@@ -1353,7 +1354,7 @@ function renderSim() {
       <button class="icon-btn go" data-act="sim-run"${sm.busy ? ' disabled' : ''}>${sm.busy ? 'Running…' : res ? 'Run again' : 'Run simulation'}</button></div>
     <p class="sim-msg${/could not|needs real/.test(sm.msg) ? ' bad' : ''}" id="sim-msg" role="status">${esc(sm.msg)}</p>`;
   const head = `<h2>Simulation <span class="sub">replays past years to test whether the learned weights would have made money</span></h2>
-    <p class="hint">The older 70% of the history is practice, and the newest 30% is kept unseen. Each repeat practises once more on the older years, then trades the unseen years with what it learned, still learning session by session as it would live. At each close it buys the stocks it leans up on and holds them until the next close.</p>`;
+    <p class="hint">The older 70% of the history is practice, and the newest 30% is kept unseen. Each repeat starts from what the one before it learned, practises once more on the older years, then trades the unseen years, still learning session by session as it would live. At each close it buys the stocks it leans up on and holds them until the next close.</p>`;
   if (!res) { el.innerHTML = head + controls; return; }
   const last = res.rounds[res.rounds.length - 1], ro = res.o, yrs = (res.nTest / 252).toFixed(1);
   const row = (name, p, cls, trainP) => `<tr class="${cls || ''}"><td>${name}</td><td class="num">${trainP ? simHit(trainP.hit, trainP.n) : '–'}</td><td class="num">${p.n != null ? simHit(p.hit, p.n) : '–'}</td><td class="num">${simPct(p.eq - 1)}</td><td class="num">${simPct(simAnn(p.eq, res.nTest))}</td><td class="num">${simPct(p.dd)}</td></tr>`;
@@ -1396,7 +1397,7 @@ document.addEventListener('click', ev => {
   if (a === 'sim-run') simRun();
   else if (a === 'sim-use' && S.sim.res) {
     const res = S.sim.res;
-    S.learn = Object.assign(learnLoad(), {w: res.final.slice(), use: true, from: `the ${simYear(res.at / 1000)} simulation`, at: Date.now()});
+    S.learn = Object.assign(learnLoad(), {w: res.final.slice(), a: res.anchor.slice(), use: true, from: `the ${simYear(res.at / 1000)} simulation`, at: Date.now()});
     learnSave(); compute(); render();
   }
 }, true);
