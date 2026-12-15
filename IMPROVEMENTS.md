@@ -23,12 +23,12 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Ideas that need a decision first
 
-- Make the live leans one-week calls instead of next-session calls. In the simulation, one-week calls with the extra inputs did better than next-session calls, and they would let simulated weights drive the live leans.
 - Commentary written by Claude on top of the rule-based leans. Needs an Anthropic API key from the owner.
 - A second price source as a backup to Yahoo. Every free one tried so far needs an API key.
 
 ## Done
 
+- [x] One-week leans: every stock and market lean is a call on the coming week, scored five sessions later, and learned from one-week outcomes, so one-week simulation weights can drive them.
 - [x] Extra inputs and holding periods: five more price inputs that start at zero weight and are learned, and a simulation that can hold for a session, a week or a month, or buy the top fifth. Volume and news tone were checked and left out.
 - [x] Learning and simulation: the six signal weights learn from each scored session, and a simulation replays up to 10 years of real prices, practising on the older years and trading the unseen ones, against the starting rules, every watched stock and the S&P 500. The live scorecard stays separate from the replay.
 - [x] Move alerts: a stock is flagged in the compact ticker when its move passes a chosen multiple of its typical day, with an optional desktop notification (once per stock per session, live prices only).

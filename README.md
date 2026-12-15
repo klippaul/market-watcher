@@ -63,12 +63,12 @@ Tip: on Windows, PowerToys "Always on Top" (`Win+Ctrl+T`) will pin the compact t
 - **Sectors:** all 11 sectors ranked over 1 day, 5 days, 1 month, or 3 months, with the best and worst stock in each, plus a cyclical-versus-defensive rotation read.
 - **Sector outlook:** predicted winning and losing sectors versus the S&P 500 over the short term (1 to 2 weeks), medium term (1 to 3 months), and long term (6 to 12 months), each with its reasons, a counterpoint, a full ranking of all 11 sectors, and horizon-level caveats.
 - **Sector detail:** click any sector to open its sheet. Below the chart it shows that sector's outlook for each of the three horizons, signal by signal (the reading, and whether it points to beating or trailing the S&P 500), its rank among the 11 sectors, the reasons and the counterpoints. Under that is a table of the watched stocks in the sector, each with its move, its one-month return against the sector fund, and its own lean. Click a stock to open it, and click the sector name in a stock's sheet to come back.
-- **Predicted next moves:** a lean (up, down, or no clear edge) for the overall market and the ten biggest movers, the reasons behind it, a typical next-session price range, and what would change the read.
+- **Predicted next moves:** a one-week lean (up, down, or no clear edge) for the overall market and the ten biggest movers, the reasons behind it, a typical one-week price range, and what would change the read.
 - **Counterpoints:** every prediction lists the strongest arguments against itself.
 - **News behind the moves:** the latest trusted headlines and SEC filings next to the session's biggest movers, plus market headlines. When a mover has no headline, it says whether the move was mostly the market or the sector.
 - **News check:** each prediction gets a short check against the news: a fresh earnings filing or leadership change, unusually heavy coverage, or headline wording that agrees with or cuts against the lean. It is shown beside the lean and never changes it or the scorecard.
 - **What moved it:** in a stock's detail sheet, its three biggest sessions of the past month, each with the headlines published from the previous close to that evening.
-- **Prediction scorecard:** how the past leans actually turned out. The app remembers each session's leans and checks them against the next session's close, then shows the hit rate overall, for each of the six signals on its own, and for the overall market lean, next to the share of stocks that rose anyway.
+- **Prediction scorecard:** how the past leans actually turned out. The app remembers each session's leans and checks them against the close five sessions later, then shows the hit rate overall, for each of the six signals on its own, and for the overall market lean, next to the share of stocks that rose anyway.
 - **Full statistics:** a sortable table of every stock with returns, RSI, volatility, beta, distance from the 52-week high, and volume.
 
 ### How the predictions work, and their limits
@@ -79,7 +79,7 @@ The "lean" is a weighted blend of six simple, well-known price signals: trend (5
 
 ### The scorecard
 
-The scorecard is the model's real track record, kept next to its claims. While the app shows live prices it records every watched stock's lean for the session (the last one it saw that day). After the following session closes, it compares each lean with where the stock closed, measured from the price at the time of the lean. "No clear edge" reads are not scored.
+The scorecard is the model's real track record, kept next to its claims. While the app shows live prices it records every watched stock's lean for the session (the last one it saw that day). Each lean is a call on the coming week, so five sessions later it compares the lean with where the stock closed, measured from the price at the time of the lean. Results kept before the leans became one-week calls (December 2026) were next-session results. They are shown separately for reference and are not mixed in. "No clear edge" reads are not scored.
 
 - It only counts sessions when the app was open with live prices. Saved and demo prices are never recorded.
 - It lives in this browser's storage on your machine and is not sent anywhere. **Clear record** (two clicks) erases it.
@@ -110,7 +110,7 @@ The **Simulation** section tests whether the learned weights would have made mon
 5. Holding period: 1 session, 1 week or 1 month. Each lean is judged and learned from on that period, and the trades are rebalanced that often.
 6. Trading: buy the stocks it leans up on (cash when there are none), buy the fifth with the highest scores (always invested), or buy the up leans and short the down ones. Positions are equal-weighted, and the chosen cost is paid on every change.
 
-The results show each repeat's hit rate on the practice and unseen years, how many leans it still made, its return and worst drop, next to the starting rules, holding every watched stock, and the S&P 500. A chart follows $1 through the unseen years. **Use these weights for the stock leans** makes the simulation's weights the starting point for live learning.
+The results show each repeat's hit rate on the practice and unseen years, how many leans it still made, its return and worst drop, next to the starting rules, holding every watched stock, and the S&P 500. A chart follows $1 through the unseen years. **Use these weights for the stock leans** makes the simulation's weights the starting point for live learning. It is only offered for one-week holds, because the live leans are one-week calls.
 
 Read the results with care. The watchlist is today's list, which favors stocks that did well, so holding all of them is a hard bar to beat and looks better than it would have at the time. Repeats reuse the same years. Returns are price only, without dividends, slippage or taxes. What real data showed in December 2026 (10 years of prices, unseen stretch March 2024 to December 2026, 0.05% cost):
 

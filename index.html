@@ -468,7 +468,8 @@ const PARAMS = new URLSearchParams(location.search);
 const API = PARAMS.get('api') || 'api';
 const FORCE_DEMO = PARAMS.has('demo');
 const CACHE_KEY = 'ticker-cache-v1';
-const SCORE_KEY = 'ticker-score-v1';
+const SCORE_KEY = 'ticker-score-v2', SCORE_KEY_OLD = 'ticker-score-v1';   // v1 held next-session results, from before the leans became one-week calls
+const LEAN_DAYS = 5;   // a lean is a call on the next five sessions (one week), and is judged at the close five sessions later
 
 const S = {
   quotes:{}, daily:{}, weekly:{}, stats:{}, pred:{}, market:null, outlook:null,
@@ -867,13 +868,13 @@ function predict(st, ctx) {
   }
   if (ok(st.beta) && st.beta >= 1.4 && st.kind === 'stock') con.push(`With a beta of ${st.beta.toFixed(1)}, a broad market swing would likely overwhelm these stock-specific signals.`);
   if (dir && !(dir > 0 ? res.bear : res.bull).length) con.push('Every signal the model tracks points the same way. One-sided setups are often crowded, and crowded trades unwind sharply.');
-  con.push(dir ? `The edge is thin. The model leans ${Math.max(res.pUp, 100 - res.pUp)}/${Math.min(res.pUp, 100 - res.pUp)}, barely better than a coin flip, while this name typically moves ±${p(sg)} a day. Any single session is mostly noise.`
-               : `Signals roughly cancel out, and a typical day moves this name ±${p(sg)} either way. "No edge" is itself the finding here.`);
+  con.push(dir ? `The edge is thin. The model leans ${Math.max(res.pUp, 100 - res.pUp)}/${Math.min(res.pUp, 100 - res.pUp)}, barely better than a coin flip, while this name typically moves ±${p(sg * Math.sqrt(5))} in a week. Any single week is mostly noise.`
+               : `Signals roughly cancel out, and a typical week moves this name ±${p(sg * Math.sqrt(5))} either way. "No edge" is itself the finding here.`);
   res.why = dir > 0 ? res.bull : dir < 0 ? res.bear : [];
   res.con = con;
   res.flip = dir > 0 ? (ok(st.ma50) && st.price > st.ma50 ? `a close below the 50-day average (${fmtP(st.ma50)}) would break the trend argument.` : `a drop below the latest session low (${fmtP(st.lo)}) would undercut the rebound thesis.`)
            : dir < 0 ? (ok(st.ma50) && st.price < st.ma50 ? `a close back above the 50-day average (${fmtP(st.ma50)}) would break the bearish read.` : `a push above the latest session high (${fmtP(st.hi)}) would undercut it.`)
-           : `a close outside ${fmtP(res.band.lo)} to ${fmtP(res.band.hi)} (the typical one-day range) would tip the balance.`;
+           : `a close outside ${fmtP(res.band.wlo)} to ${fmtP(res.band.whi)} (the typical one-week range) would tip the balance.`;
   return res;
 }
 function marketRead() {
@@ -988,15 +989,20 @@ function sectorOutlook() {
   return out;
 }
 
-/* ───────── prediction scorecard: remembers each session's leans in this browser and checks them against the next close ─────────
+/* ───────── prediction scorecard: remembers each session's leans in this browser and checks them a week (five sessions) later ─────────
    Only live prices are recorded, never saved or simulated ones. A stock's lean is kept as it stood at the last refresh of a
-   session, then compared with where that stock closed in the following session. Once a session is scored, only its totals
+   session, then compared with where that stock closed five sessions later. Once a session is scored, only its totals
    are kept (about 0.3 KB a day), so the record stays small. Nothing leaves this browser. */
 const SCORE_SIGNALS = ['Trend', '1-month momentum', 'Overbought / oversold', 'Size of latest move', 'Sector backdrop', 'Market backdrop'];
 const SCORE_KEEP = 260;   // scored sessions kept, about one year
 function scoreLoad() {
   try { const s = JSON.parse(localStorage.getItem(SCORE_KEY) || 'null'); if (s && s.v === 1 && s.open && Array.isArray(s.days)) return s; } catch (e) { /* storage blocked or unreadable */ }
   return {v: 1, open: {}, days: []};
+}
+// Totals of the next-session record kept before the leans became one-week calls, shown for reference only.
+function scoreOld() {
+  try { const s = JSON.parse(localStorage.getItem(SCORE_KEY_OLD) || 'null'); if (!s || !Array.isArray(s.days) || !s.days.length) return null;
+    return s.days.reduce((t, d) => ({days: t.days + 1, n: t.n + (d.n || 0), hit: t.hit + (d.hit || 0), last: Math.max(t.last, d.d)}), {days: 0, n: 0, hit: 0, last: 0}); } catch (e) { return null; }
 }
 function scoreSave() { try { localStorage.setItem(SCORE_KEY, JSON.stringify(S.score)); } catch (e) { /* storage full or blocked */ } }
 const movedDir = ret => ret > 0.00005 ? 1 : ret < -0.00005 ? -1 : 0;
@@ -1007,29 +1013,30 @@ function scoreUpdate() {
   if (!ref) return;
   const sess = dayOf(ref.time, ref.gmt), per = ref.period, now = Date.now() / 1000;
   const sessDone = !!(per && per.regular) && !(now >= per.regular.start && now < per.regular.end);   // the latest session has closed
-  // Close of the first session after `day`, or null while that session is still unknown or in progress.
-  const closeAfter = (sym, day) => {
+  // Close of the n-th session after `day`, or null while that session is still to come or in progress.
+  const closeAfter = (sym, day, n) => {
     const d = S.daily[sym], q = S.quotes[sym];
     if (!d || !q) return null;
     const qd = dayOf(q.time, q.gmt);
+    let k = 0;
     for (let i = 0; i < d.t.length; i++) {
       const bd = dayOf(d.t[i], q.gmt);
-      if (bd <= day) continue;
+      if (bd <= day || ++k < n) continue;
       if (bd < qd) return d.c[i];
       return sessDone && bd === qd ? q.price : null;
     }
     return null;
   };
   let changed = false;
-  // 1. score the recorded sessions whose following session has now closed
+  // 1. score the recorded sessions whose fifth following session has now closed
   for (const key of Object.keys(sc.open)) {
     const day = +key, rec = sc.open[key];
     if (!(day < sess)) continue;
-    const mclose = closeAfter('^GSPC', day);
+    const mclose = closeAfter('^GSPC', day, LEAN_DAYS);
     if (mclose == null) { if (sess - day > 30) { delete sc.open[key]; changed = true; } continue; }   // still waiting; give up after a month
     const sum = {d: day, n: 0, hit: 0, tot: 0, up: 0, ne: 0, ul: [0, 0], dl: [0, 0], sg: SCORE_SIGNALS.map(() => [0, 0]), m: null, lr: [[0, 0], [0, 0]]}, obs = [];
     for (const sym in rec.r) {
-      const r = rec.r[sym], c = closeAfter(sym, day);
+      const r = rec.r[sym], c = closeAfter(sym, day, LEAN_DAYS);
       if (c == null || !(r[1] > 0)) continue;
       const ret = c / r[1] - 1;
       if (Math.abs(ret) > 0.35) continue;      // a split or a bad print, not a move the lean could be judged on
@@ -1083,13 +1090,13 @@ const ratePct = (hit, n) => n ? Math.round(hit / n * 100) + '%' : '–';
 
 /* ───────── learning: how much each signal counts, adjusted by how its past calls turned out ─────────
    The lean is a weighted blend of six signals, and the starting rules set those weights by hand. Learning keeps its own
-   copy and nudges it after every scored session (online logistic regression on next-session direction): a signal that
+   copy and nudges it after every scored session (online logistic regression on one-week direction): a signal that
    pointed the right way gains weight, one that pointed the wrong way loses it, and confident misses move it most. A weight
    can go below zero, which means the signal has been reading backwards and now counts the other way. Weights are not
    rescaled to add up to anything: if every signal keeps missing, they all shrink and the leans turn cautious ("No clear
    edge"), which is the honest result. A steady pull toward an anchor (the starting rules, or weights taken from a
    simulation) keeps one lucky week from taking over. News never enters this. */
-const LEARN_KEY = 'ticker-learn-v1';
+const LEARN_KEY = 'ticker-learn-v2';   // v1 weights were learned on next-session moves and are not carried over
 const LEARN_SIGNALS = SCORE_SIGNALS.concat(EXTRA_SIGNALS);
 const BASE_W = [0.22, 0.18, 0.22, 0.20, 0.10, 0.08, 0, 0, 0, 0, 0];   // the starting rules, in LEARN_SIGNALS order (the weights in predict()); the five extra inputs start at zero
 const LEARN = {k: 0.88, lr: 0.05, pull: 0.05, lo: -0.6, hi: 0.9, keep: 120};
@@ -1166,7 +1173,7 @@ function renderLearn() {
       <div><h3>Live results</h3>${cmp || '<p class="hint" style="margin:4px 0 0">Starting rules and learned weights are compared on the same live sessions once those sessions are scored.</p>'}
       <p class="hint" style="margin:8px 0 0">The live record of each signal on its own is in the scorecard above.</p></div></div>
     <h3 class="sc-h">Counterpoints to the learning</h3><ul class="ol-cav">
-      <li>Daily direction is mostly noise. Weights will wander even when no signal has a real edge, so treat small changes as chance. In ten years of replayed prices, no input called the next session right much more than half the time.</li>
+      <li>Week-to-week direction is mostly noise. Weights will wander even when no signal has a real edge, so treat small changes as chance. In ten years of replayed prices, the best one-week settings were right about 52% of the time.</li>
       <li>It learns what worked in the stretch it saw. When markets change character, the lessons can turn into mistakes.</li>
       <li>Learned leans are still speculative and not financial advice.</li></ul>`;
 }
@@ -1419,7 +1426,7 @@ function renderSim() {
     `Their leans were right ${simHit(last.test.hit, last.test.n)} of the time, against ${simHit(res.base.hit, res.base.n)} for the starting rules.`;
   const sigRow = (nm, i) => { const g = res.trainSig[i], hr = g[0] ? g[1] / g[0] : null, w = res.final[i];
     return `<tr><td>${esc(nm)}</td><td class="num">${g[1].toLocaleString('en-US')} / ${(g[0] - g[1]).toLocaleString('en-US')}</td><td class="num">${simHit(g[1], g[0])}</td><td class="num">${BASE_W[i].toFixed(2)} → ${w.toFixed(2)}</td><td class="l muted">${learnWord(BASE_W[i], w)}</td></tr>`; };
-  const fits = ro.hold === 1;   // the live leans are next-session calls, so only weights learned for one-session holds fit them
+  const fits = ro.hold === LEAN_DAYS;   // the live leans are one-week calls, so only weights learned for one-week holds fit them
   const using = S.learn.from === `the ${simYear(res.at / 1000)} simulation` && S.learn.w.every((x, i) => Math.abs(x - res.final[i]) < 1e-9);
   el.innerHTML = head + controls + `
     <p class="sim-lead" id="sim-lead">${lead}</p>
@@ -1432,7 +1439,7 @@ function renderSim() {
       <p class="hint" style="margin:6px 0 0">${res.nTrain} practice sessions from ${simYear(res.from)}, ${res.nTest} unseen sessions. ${ro.mode === 'ls' ? 'Buys the up leans and shorts the down leans' : ro.mode === 'top' ? 'Buys the fifth of stocks with the highest scores' : 'Buys the up leans, holds cash when there are none'}, rebalanced every ${ro.hold > 1 ? ro.hold + ' sessions' : 'session'}, ${ro.cost ? fmtPct(ro.cost / 1e4, 2).replace('+', '') + ' cost on every trade' : 'no trading costs'}. Returns are price only, without dividends.</p></div></div>
     <div class="sc-grid"><div><h3 class="sc-h">What it learned from the right and wrong calls</h3>
       <table class="sc-t" id="sim-w"><thead><tr><th>Signal</th><th class="num" title="Practice years: calls that pointed the right way / the wrong way">Right / wrong</th><th class="num">Hit rate</th><th class="num">Weight</th><th class="l">So it</th></tr></thead><tbody>${(ro.inputs === 'all' ? LEARN_SIGNALS : SCORE_SIGNALS).map(sigRow).join('')}</tbody></table>
-      <div class="sim-use"><button class="icon-btn${using || !fits ? '' : ' go'}" data-act="sim-use"${using || !fits ? ' disabled' : ''}>${using ? 'Leans are using these weights' : 'Use these weights for the stock leans'}</button><span class="muted" id="sim-use-note">${fits ? 'Live learning carries on from them. Reset under Learning to undo.' : 'These weights were learned for ' + holdW + ' moves, and the live leans are next-session calls, so they cannot be used there. Run with "1 session" to get weights for the live leans.'}</span></div></div>
+      <div class="sim-use"><button class="icon-btn${using || !fits ? '' : ' go'}" data-act="sim-use"${using || !fits ? ' disabled' : ''}>${using ? 'Leans are using these weights' : 'Use these weights for the stock leans'}</button><span class="muted" id="sim-use-note">${fits ? 'Live learning carries on from them. Reset under Learning to undo.' : 'These weights were learned for ' + holdW + ' moves, and the live leans are one-week calls, so they cannot be used there. Run with "1 week" to get weights for the live leans.'}</span></div></div>
       <div><h3 class="sc-h">Counterpoints to this simulation</h3><ul class="ol-cav">
       <li>It tests today's watchlist, and these stocks are on it partly because they did well. Any strategy that holds them looks better in hindsight than it would have at the time.</li>
       <li>Repeats practise on the same older years, so "Practice right" rising is expected and proves little. Only the unseen columns count, and even those were seen by every repeat.</li>
@@ -1774,7 +1781,7 @@ function renderTicker() {
 function leanChip(pr) {
   if (!pr) return '';
   const k = pr.dir > 0 ? 'up' : pr.dir < 0 ? 'down' : 'flat';
-  return `<span class="lean ${k}" title="Speculative model lean for the next session: ${pr.pUp}/${100 - pr.pUp} up/down. Not a calibrated probability."><i>${ARW[k]}</i>${pr.dir ? pr.pUp + '/' + (100 - pr.pUp) : 'no edge'}</span>`;
+  return `<span class="lean ${k}" title="Speculative model lean for the coming week: ${pr.pUp}/${100 - pr.pUp} up/down. Not a calibrated probability."><i>${ARW[k]}</i>${pr.dir ? pr.pUp + '/' + (100 - pr.pUp) : 'no edge'}</span>`;
 }
 const rangeBar = pos => ok(pos) ? `<span class="rb" title="Position in 52-week range: ${(pos * 100).toFixed(0)}%"><i style="left:${(clamp(pos, 0, 1) * 100).toFixed(0)}%"></i></span>` : '';
 function moverRow(st) {
@@ -1793,15 +1800,15 @@ function argsHtml(pr) {
 }
 function callHtml(pr, label, band) {
   const k = pr.dir > 0 ? 'up' : pr.dir < 0 ? 'down' : 'flat';
-  return `<div class="call"><span class="pill ${k}"><i class="${k}">${ARW[k]}</i>${esc(label)}</span><span class="meta" title="A heuristic score, not a calibrated probability">${pr.dir ? `${pr.pUp}/${100 - pr.pUp} up/down · ` : ''}${esc(pr.conviction)}</span><span class="spec">speculative</span>${band ? `<span class="meta" title="One standard deviation of this stock's recent daily moves around the current price">Typical next-session range ${fmtP(band.lo)} to ${fmtP(band.hi)} (±${(band.pct * 100).toFixed(1)}%)</span>` : ''}</div>`;
+  return `<div class="call"><span class="pill ${k}"><i class="${k}">${ARW[k]}</i>${esc(label)}</span><span class="meta" title="A heuristic score, not a calibrated probability">${pr.dir ? `${pr.pUp}/${100 - pr.pUp} up/down · ` : ''}${esc(pr.conviction)}</span><span class="spec">speculative</span>${band ? `<span class="meta" title="One standard deviation of this stock's recent weekly moves (its daily moves scaled to five sessions) around the current price">Typical one-week range ${fmtP(band.wlo)} to ${fmtP(band.whi)} (±${(band.pct * Math.sqrt(5) * 100).toFixed(1)}%)</span>` : ''}</div>`;
 }
 function trackLine() {
   const t = scoreTotals();
-  return `<p class="track" id="a-track"><b>Track record:</b> ${t.n ? `${ratePct(t.hit, t.n)} of ${t.n} scored leans were right over ${t.days} session${t.days > 1 ? 's' : ''} (a coin flip gets 50%).` : 'none yet. Leans are checked after the next session closes.'} <a href="#a-score">See the scorecard</a></p>`;
+  return `<p class="track" id="a-track"><b>Track record:</b> ${t.n ? `${ratePct(t.hit, t.n)} of ${t.n} scored leans were right over ${t.days} session${t.days > 1 ? 's' : ''} (a coin flip gets 50%).` : 'none yet. Each lean is checked at the close five sessions later.'} <a href="#a-score">See the scorecard</a></p>`;
 }
 function predCard(st) {
   const pr = S.pred[st.sym]; if (!pr) return '';
-  const label = pr.dir > 0 ? 'Leans up next session' : pr.dir < 0 ? 'Leans down next session' : 'No clear edge';
+  const label = pr.dir > 0 ? 'Leans up over the next week' : pr.dir < 0 ? 'Leans down over the next week' : 'No clear edge';
   return `<article class="pred"><div class="pred-h" data-sym="${esc(st.sym)}"><span class="sym">${esc(st.sym)}</span><span class="nm">${esc(st.name)}${st.sector ? ' · ' + esc(st.sector.name) : ''}</span><span class="mv">${fmtP(st.price)} ${delta(st.chg)}</span></div>${callHtml(pr, label, pr.band)}${argsHtml(pr)}${newsCheckHtml(st.sym, pr)}</article>`;
 }
 function renderAnalysis() {
@@ -1856,7 +1863,7 @@ function renderAnalysis() {
   const pl = $('.pred-list'), keep = pl ? pl.scrollTop : 0;
   const picks = []; gainers.slice(0, 5).concat(losers.slice(0, 5)).sort((a, b) => Math.abs(b.chg) - Math.abs(a.chg)).forEach(s => picks.push(s));
   const m = S.market;
-  $('#a-preds').innerHTML = `<div class="card pred-card"><h2>Predicted next moves <span class="sub">with counterpoints</span></h2><p class="hint">For the market and the ${picks.length} biggest movers. Click any stock anywhere for its own read.</p>${trackLine()}<div class="pred-list">
+  $('#a-preds').innerHTML = `<div class="card pred-card"><h2>Predicted next moves <span class="sub">over the coming week, with counterpoints</span></h2><p class="hint">For the market and the ${picks.length} biggest movers. Click any stock anywhere for its own read.</p>${trackLine()}<div class="pred-list">
     ${m ? `<article class="pred"><div class="pred-h"><span class="sym">Overall market</span><span class="nm">${m.adv} up · ${m.dec} down of ${m.n}</span></div>${callHtml(m, m.label, null)}${argsHtml(m)}</article>` : ''}
     ${picks.map(predCard).join('') || '<p class="hint" style="margin-top:10px">Per-stock reads need a year of price history, which has not loaded yet. They will appear on the next successful refresh.</p>'}</div></div>`;
   const pl2 = $('.pred-list'); if (pl2) pl2.scrollTop = keep;
@@ -1870,7 +1877,7 @@ function renderAnalysis() {
   renderScore();
   renderLearn(); renderSim();
   renderFull();
-  $('#a-foot').innerHTML = `Prices: Yahoo Finance (unofficial feed, may be delayed; index and ETF data included). Statistics are computed in this window from one year of daily closes: typical day = 30-session standard deviation of daily returns, RSI = 14-day Wilder, beta = 60 sessions vs the S&amp;P 500. Sector performance uses the SPDR sector ETFs. The sector outlook ranks those ETFs against the S&amp;P 500 using relative strength over 1, 3, 6 and 12 months, a 2-year reversal measure from weekly closes, trend, breadth, and volatility. The "lean" is a weighted blend of six simple price signals (trend, one-month momentum, RSI, size of latest move, sector and market backdrop), shown as a rough score and never as a guarantee. The scorecard compares each recorded lean with the next session's close and is kept only in this browser. Learning adjusts the six weights after each scored session (online logistic regression on next-session direction, pulled toward the starting weights); the simulation rebuilds the same signals for every past session from daily closes and trades them, practising on the older 70% of the history and testing on the newest 30%. News: Google News search results limited to ${NEWS_OUTLETS.length} outlets (${NEWS_OUTLETS.join(', ')}), 8-K filings from SEC EDGAR, and posts from company accounts on Bluesky whose handle is the company's own domain. Headlines are matched to stocks by company name, so a few will be off. The headline "wording" check is a crude keyword count, and news never feeds the lean or the scorecard. <b>Nothing here is investment advice.</b>`;
+  $('#a-foot').innerHTML = `Prices: Yahoo Finance (unofficial feed, may be delayed; index and ETF data included). Statistics are computed in this window from one year of daily closes: typical day = 30-session standard deviation of daily returns, RSI = 14-day Wilder, beta = 60 sessions vs the S&amp;P 500. Sector performance uses the SPDR sector ETFs. The sector outlook ranks those ETFs against the S&amp;P 500 using relative strength over 1, 3, 6 and 12 months, a 2-year reversal measure from weekly closes, trend, breadth, and volatility. The "lean" is a weighted blend of six simple price signals (trend, one-month momentum, RSI, size of latest move, sector and market backdrop), shown as a rough score and never as a guarantee. Each lean is a call on the coming week. The scorecard compares each recorded lean with the close five sessions later and is kept only in this browser. Learning adjusts the six weights after each scored session (online logistic regression on one-week direction, pulled toward the starting weights); the simulation rebuilds the same signals for every past session from daily closes and trades them, practising on the older 70% of the history and testing on the newest 30%. News: Google News search results limited to ${NEWS_OUTLETS.length} outlets (${NEWS_OUTLETS.join(', ')}), 8-K filings from SEC EDGAR, and posts from company accounts on Bluesky whose handle is the company's own domain. Headlines are matched to stocks by company name, so a few will be off. The headline "wording" check is a crude keyword count, and news never feeds the lean or the scorecard. <b>Nothing here is investment advice.</b>`;
 }
 function renderOutlook() {
   const o = S.outlook, el = $('#a-outlook');
@@ -1892,9 +1899,10 @@ function renderScore() {
   const asking = Date.now() - S.scoreAsk < 6000, has = t.days > 0 || waiting.length > 0;
   const paused = S.source === 'demo' ? 'Nothing is being recorded right now, because these prices are simulated.' : S.source === 'cache' ? 'Nothing is being recorded right now, because these are saved prices, not live ones.' : '';
   const head = `<h2>Prediction scorecard <span class="sub">how past leans turned out, kept in this browser</span>${has ? `<span class="sp-r"><button class="icon-btn" data-act="score-clear" title="Erase the scorecard kept in this browser">${asking ? 'Click again to erase' : 'Clear record'}</button></span>` : ''}</h2>`;
-  const wait = waiting.length ? `<p class="sc-wait" id="sc-wait">Waiting for the next close: ${waiting.map(d => `${Object.keys(sc.open[d].r).length} leans from ${scoreDay(d)}`).join(', ')}.</p>` : '';
+  const old = scoreOld(), oldLine = old && old.n ? `<p class="sc-wait" id="sc-old">Before the leans became one-week calls, the next-session leans were right ${ratePct(old.hit, old.n)} of the time (${old.hit} of ${old.n}, ${old.days} session${old.days > 1 ? 's' : ''} up to ${scoreDay(old.last)}). That record is kept for reference and not mixed into this one.</p>` : '';
+  const wait = waiting.length ? `<p class="sc-wait" id="sc-wait">Waiting for five more closes: ${waiting.map(d => `${Object.keys(sc.open[d].r).length} leans from ${scoreDay(d)}`).join(', ')}.</p>` : '';
   if (!t.days) {
-    el.innerHTML = head + `<p class="hint">No results yet. While it shows live prices, the app records each session's leans and checks them against where each stock closes in the following session. The first results appear after that session ends. ${paused}</p>` + wait;
+    el.innerHTML = head + `<p class="hint">No results yet. While it shows live prices, the app records each session's leans and checks them against where each stock closes five sessions later. The first results appear a week after the first recorded session. ${paused}</p>` + wait + oldLine;
     return;
   }
   const stat = (l, v, tip) => `<div${tip ? ` title="${esc(tip)}"` : ''}><span>${l}</span><b>${v}</b></div>`;
@@ -1904,13 +1912,13 @@ function renderScore() {
   const recent = sc.days.slice(-8).reverse();
   const mk = d => !d.m || !d.m[0] ? '<span class="muted">no lean</span>' : !d.m[1] ? '<span class="muted">unchanged</span>' : d.m[0] === d.m[1] ? 'right' : 'wrong';
   el.innerHTML = head + `
-    <p class="hint">Each lean is checked against where the stock closed in the following session, measured from the last price the app saw on the day of the lean. "No clear edge" reads are not scored. ${paused}</p>
+    <p class="hint">Each lean is checked against where the stock closed five sessions later, measured from the last price the app saw on the day of the lean. "No clear edge" reads are not scored. ${paused}</p>
     <div class="stats" id="sc-stats">
       ${stat('Leans that were right', `${ratePct(t.hit, t.n)} <small>(${of(t.hit, t.n)})</small>`, 'Up or down leans across every watched stock, on every scored session. A coin flip gets 50%.')}
       ${stat('Sessions scored', t.days)}
       ${stat('Leaned up, then rose', of(t.ul[1], t.ul[0]))}
       ${stat('Leaned down, then fell', of(t.dl[1], t.dl[0]))}
-      ${stat('Overall market lean right', of(t.mhit, t.mn), 'The "Overall market" lean, checked against the S&P 500 at the next close.')}
+      ${stat('Overall market lean right', of(t.mhit, t.mn), 'The "Overall market" lean, checked against the S&P 500 five sessions later.')}
       ${stat('Stocks that rose anyway', ratePct(t.up, t.tot), 'Share of all watched stocks that rose over the same sessions. Always guessing "up" would have scored this.')}
     </div>
     <div class="sc-grid">
@@ -1919,11 +1927,11 @@ function renderScore() {
         ${row('All six combined (the lean)', t.hit, t.n, 'all')}${SCORE_SIGNALS.map((nm, i) => row(nm, t.sg[i][1], t.sg[i][0])).join('')}</tbody></table></div>
       <div><h3>Latest scored sessions</h3>
         <table class="sc-t" id="sc-days"><thead><tr><th>Leans from</th><th>Right</th><th>Hit rate</th><th class="l">Market lean</th></tr></thead><tbody>
-        ${recent.map(d => `<tr><td>${scoreDay(d.d)}</td><td class="num">${of(d.hit, d.n)}</td><td class="num">${ratePct(d.hit, d.n)}</td><td class="l">${mk(d)}</td></tr>`).join('')}</tbody></table>${wait}</div>
+        ${recent.map(d => `<tr><td>${scoreDay(d.d)}</td><td class="num">${of(d.hit, d.n)}</td><td class="num">${ratePct(d.hit, d.n)}</td><td class="l">${mk(d)}</td></tr>`).join('')}</tbody></table>${wait}${oldLine}</div>
     </div>
     <h3 class="sc-h">Counterpoints to this scorecard</h3><ul class="ol-cav">
       <li>${t.days < 20 ? `It is too early to judge. ${t.days} session${t.days > 1 ? 's are' : ' is'} a small sample, and a hit rate this far from 50% can easily be luck.` : `Even ${t.days} sessions is a modest sample. Markets change character, and a rule that worked in one stretch often stops working in the next.`}</li>
-      <li>Stocks move together. On most days the leans rise or fall as a group, so the number of sessions matters much more than the number of leans.</li>
+      <li>Stocks move together. In most weeks the leans rise or fall as a group, so the number of sessions matters much more than the number of leans. Leans from neighbouring sessions also share most of their week, so they are far from independent.</li>
       <li>Only sessions when this app was open with live prices are counted, and only in this browser. Compare the hit rate with "Stocks that rose anyway": in a rising market, any model that leans up looks clever.</li>
       <li>A good record here is not a reason to trade on these leans. They remain speculative and are not financial advice.</li></ul>`;
 }
@@ -2005,7 +2013,7 @@ function renderDetail() {
   const keepTop = S.sheetSym === sym ? modal.scrollTop : 0;   // stay put on a refresh, start at the top for another symbol
   const pr = S.pred[sym], q = S.quotes[sym];
   const stat = (l, v) => `<div><span>${l}</span><b>${v}</b></div>`;
-  const label = pr ? (pr.dir > 0 ? 'Leans up next session' : pr.dir < 0 ? 'Leans down next session' : 'No clear edge') : '';
+  const label = pr ? (pr.dir > 0 ? 'Leans up over the next week' : pr.dir < 0 ? 'Leans down over the next week' : 'No clear edge') : '';
   $('#sheet').innerHTML = `
     <div class="m-head"><h2>${esc(sym.replace('^', ''))}</h2><span class="nm">${esc(st.name)}${st.sector && st.kind === 'stock' ? ' · ' + sectorLink(st.sector) : ''}</span><span class="px">${fmtP(st.price)} ${delta(st.chg)}</span><button class="icon-btn" data-act="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>
     <div class="m-grid"><div>
@@ -2019,7 +2027,7 @@ function renderDetail() {
         ${stat('50-day average', fmtP(st.ma50))}${stat('200-day average', fmtP(st.ma200))}${stat('52-week range', `${fmtP(st.lo52)} – ${fmtP(st.hi52)}`)}${stat('Off 52-week high', fmtPct(st.offHigh, 1))}${stat('Streak', st.streak ? Math.abs(st.streak) + (st.streak > 0 ? ' up' : ' down') + ' session' + (Math.abs(st.streak) > 1 ? 's' : '') : '–')}
       </div></div>
       <div>${pr ? `<h2 style="font-size:13.500px;margin:0 0 2px">Predicted next move</h2>${callHtml(pr, label, pr.band)}
-        <p class="hint" style="margin:0 0 6px">Typical one-week range: ${fmtP(pr.band.wlo)} to ${fmtP(pr.band.whi)}.${S.learn && S.learn.use && st.kind === 'stock' ? ' This lean uses the learned weights (see Learning).' : ''}</p>${argsHtml(pr).replace('class="args"', 'class="args" style="grid-template-columns:1fr"')}${newsCheckHtml(sym, pr)}
+        <p class="hint" style="margin:0 0 6px">Typical one-day range: ${fmtP(pr.band.lo)} to ${fmtP(pr.band.hi)}.${S.learn && S.learn.use && st.kind === 'stock' ? ' This lean uses the learned weights (see Learning).' : ''}</p>${argsHtml(pr).replace('class="args"', 'class="args" style="grid-template-columns:1fr"')}${newsCheckHtml(sym, pr)}
         <table class="sig"><thead><tr><th>Signal</th><th class="l">Reading</th><th class="l" title="Left = bearish, right = bullish">Bearish · Bullish</th></tr></thead><tbody>${pr.signals.filter(s => s.weight > 0).map(s => `<tr style="cursor:default"><td>${esc(s.name)}</td><td class="l muted">${esc(s.reading)}</td><td class="l"><span class="mb" role="img" aria-label="${s.score > 0.05 ? 'bullish' : s.score < -0.05 ? 'bearish' : 'neutral'}">${Math.abs(s.score) > 0.02 ? `<i class="${s.score > 0 ? 'u' : 'dn'}" style="width:${(Math.abs(s.score) * 50).toFixed(0)}%"></i>` : ''}</span></td></tr>`).join('')}</tbody></table>` : `<p class="hint">${st.kind === 'index' ? 'Index values are shown for context. Per-stock reads are available for stocks and sector ETFs.' : 'No read yet: price history has not loaded.'}</p>`}
       </div></div>${detailNewsHtml(sym)}`;
   modal.hidden = false;
