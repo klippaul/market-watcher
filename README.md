@@ -116,7 +116,7 @@ Read the results with care. The watchlist is today's list, which favors stocks t
 
 - **Next-session calls have no edge.** No input called the next session right much more than half the time, and learning only moved the hit rate from about 50.2% to 51%. Returns swung from repeat to repeat.
 - **One-week calls with all eleven inputs did better.** Over five repeats, $1 grew to between $1.57 and $1.93, against $1.41 for holding every watched stock and $1.15 for the starting rules. The hit rate rose from 50.1% to 52.0%.
-- **It does not hold everywhere.** In an outside check on two earlier stretches, the same setup beat holding everything in 2018 to 2021 but not in 2017 to 2019. That check practised on years after the ones it was tested on.
+- **It does not hold everywhere.** In a separate check on two earlier stretches, the same setup beat holding everything from late 2020 to 2023 ($1.50 against $1.28) but not from late 2017 to mid 2020 ($1.34 against $1.54). That check practised partly on years after the ones it was tested on, and it counted dividends.
 - **Two other inputs were dropped.** Daily trading volume was tested and showed no edge, so it is not used. It would also have needed a slower, per-stock price feed. News tone cannot be tested, because there is no free archive of ten years of headlines, so news stays context only.
 
 ## Where the data comes from
