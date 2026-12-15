@@ -27,7 +27,11 @@ namespace TickerApp {
 
     readonly string url, dataDir, stateFile;
     readonly WebView2 web;
-    Rectangle compactBounds = Rectangle.Empty;   // last bounds while the window was ticker-sized
+    // The last ticker-sized window: its top-left corner in screen pixels, and its page size in CSS
+    // pixels. The size is kept in CSS pixels so it means the same on monitors with different scaling.
+    Point compactPos;
+    Size compactCss = Size.Empty;
+    bool holdSize;   // set while placing the window ourselves: a DPI change must not rescale it
     Rectangle beforeFullScreen;
     FormWindowState stateBeforeFullScreen;
     bool fullScreen;
@@ -94,7 +98,7 @@ namespace TickerApp {
       ShowFromTray();
       if (fullScreen) { RunScript("document.exitFullscreen()"); return; }
       WindowState = FormWindowState.Normal;
-      if (!compactBounds.IsEmpty && IsBig()) Bounds = compactBounds;
+      if (!compactCss.IsEmpty && IsBig()) PlaceCompact(compactPos, compactCss);
       RunScript("setTimeout(function () { if (typeof applyMode === 'function') applyMode(); }, 200)");
     }
 
@@ -114,6 +118,39 @@ namespace TickerApp {
 
     double DpiScale { get { try { return GetDpiForWindow(Handle) / 96.0; } catch { return DeviceDpi / 96.0; } } }
     int Px(int css) { return (int)Math.Round(css * DpiScale); }
+    int Css(int px) { return (int)Math.Round(px / DpiScale); }
+
+    // Put the ticker at a screen position with a page size in CSS pixels, scaled for the monitor it
+    // lands on, and keep all of it on that one monitor. Moving onto a monitor with other scaling makes
+    // Windows send WM_DPICHANGED with a rescaled size; that is ignored here (holdSize) because the
+    // size is set from CSS pixels afterwards. Otherwise a size saved on one monitor was scaled again
+    // on the way there, and the banner came back too big (spilling onto the next monitor) or too small.
+    void PlaceCompact(Point pos, Size css) {
+      if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+      for (int i = 0; i < 3; i++) {
+        holdSize = true;
+        try { Location = pos; } finally { holdSize = false; }
+        Rectangle wa = Screen.FromHandle(Handle).WorkingArea;
+        int ncW = Width - ClientSize.Width, ncH = Height - ClientSize.Height;
+        int w = Math.Max(Px(MinWidth), Math.Min(Px(css.Width), wa.Width)), h = Math.Max(Px(ThinHeight), Math.Min(Px(css.Height), wa.Height));
+        holdSize = true;
+        try { Size = new Size(w + ncW, h + ncH); } finally { holdSize = false; }
+        Point fit = FitOnScreen();
+        if (fit == Location) break;
+        pos = fit;
+      }
+      Remember();
+    }
+
+    // The top-left corner that puts the whole visible window inside the working area of the monitor
+    // it is mostly on.
+    Point FitOnScreen() {
+      Rectangle wa = Screen.FromHandle(Handle).WorkingArea, vis = VisibleRect(), b = Bounds;
+      int padL = vis.Left - b.Left, padT = vis.Top - b.Top;
+      int x = Math.Max(wa.Left, Math.Min(vis.Left, wa.Right - vis.Width));
+      int y = Math.Max(wa.Top, Math.Min(vis.Top, wa.Bottom - vis.Height));
+      return new Point(x - padL, y - padT);
+    }
 
     // frame: keep the resizable border (and Windows snapping), drop the caption
     protected override void OnHandleCreated(EventArgs e) {
@@ -150,6 +187,7 @@ namespace TickerApp {
         return;
       }
       if (m.Msg == WM_DPICHANGED) {
+        if (holdSize) { m.Result = IntPtr.Zero; return; }   // PlaceCompact sets the size itself
         RECT r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
         SetWindowPos(Handle, IntPtr.Zero, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, 0x0014); // NOZORDER | NOACTIVATE
         m.Result = IntPtr.Zero;
@@ -169,8 +207,8 @@ namespace TickerApp {
     protected override async void OnLoad(EventArgs e) {
       base.OnLoad(e);
       int ncW = Width - ClientSize.Width, ncH = Height - ClientSize.Height;
-      Rectangle saved = LoadBounds();
-      if (!saved.IsEmpty) Bounds = saved;
+      Point savedPos; Size savedCss;
+      if (LoadBounds(out savedPos, out savedCss)) PlaceCompact(savedPos, savedCss);
       else {
         Rectangle wa = Screen.PrimaryScreen.WorkingArea;
         int w = Math.Min(Px(DefaultWidth), wa.Width) + ncW, h = Px(ThinHeight) + ncH;
@@ -232,7 +270,7 @@ namespace TickerApp {
         case "compact":
           if (fullScreen) return;
           WindowState = FormWindowState.Normal;
-          if (!compactBounds.IsEmpty && IsBig()) Bounds = compactBounds;
+          if (!compactCss.IsEmpty && IsBig()) PlaceCompact(compactPos, compactCss);
           break;
       }
     }
@@ -255,9 +293,9 @@ namespace TickerApp {
     void RestoreUnderCursor() {
       Point c = Cursor.Position;
       WindowState = FormWindowState.Normal;
-      Rectangle b = !compactBounds.IsEmpty ? compactBounds : Bounds;
-      Left = c.X - b.Width / 2;
-      Top = c.Y - Px(8);
+      Size css = !compactCss.IsEmpty ? compactCss : new Size(Css(ClientSize.Width), Css(ClientSize.Height));
+      PlaceCompact(new Point(c.X - Px(css.Width) / 2, c.Y - Px(8)), css);
+      Left = c.X - Width / 2;   // centred under the cursor, now that the size fits this monitor
     }
 
     // Throw: jump to the top or bottom edge of the screen the window is on. From the top it goes to
@@ -320,7 +358,10 @@ namespace TickerApp {
     }
     protected override void OnMove(EventArgs e) { base.OnMove(e); Remember(); }
     void Remember() {
-      if (IsHandleCreated && !fullScreen && WindowState == FormWindowState.Normal && !IsBig()) compactBounds = Bounds;
+      if (IsHandleCreated && !fullScreen && !holdSize && WindowState == FormWindowState.Normal && !IsBig()) {
+        compactPos = Location;
+        compactCss = new Size(Css(ClientSize.Width), Css(ClientSize.Height));
+      }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e) { SaveBounds(); base.OnFormClosing(e); }
@@ -331,21 +372,28 @@ namespace TickerApp {
     }
 
     // remembered size and position
+    // window.txt: "css,X,Y,W,H" with X,Y the top-left corner in screen pixels and W,H the page size in
+    // CSS pixels. Older versions wrote "X,Y,W,H" with the size in screen pixels of an unknown scale;
+    // those keep their position and start at the default size.
     void SaveBounds() {
       if (fullScreen || WindowState != FormWindowState.Normal) return;
-      Rectangle b = !compactBounds.IsEmpty ? compactBounds : Bounds;
-      try { File.WriteAllText(stateFile, b.X + "," + b.Y + "," + b.Width + "," + b.Height); } catch { }
+      Point p = !compactCss.IsEmpty ? compactPos : Location;
+      Size c = !compactCss.IsEmpty ? compactCss : new Size(Css(ClientSize.Width), Css(ClientSize.Height));
+      try { File.WriteAllText(stateFile, "css," + p.X + "," + p.Y + "," + c.Width + "," + c.Height); } catch { }
     }
-    Rectangle LoadBounds() {
+    bool LoadBounds(out Point pos, out Size css) {
+      pos = Point.Empty; css = Size.Empty;
       try {
-        string[] p = File.ReadAllText(stateFile).Split(',');
-        Rectangle r = new Rectangle(int.Parse(p[0]), int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]));
-        foreach (Screen s in Screen.AllScreens) {
-          Rectangle i = Rectangle.Intersect(s.WorkingArea, r);
-          if (i.Width >= 100 && i.Height >= 10) return r;   // still on a connected screen
-        }
+        string[] p = File.ReadAllText(stateFile).Trim().Split(',');
+        bool v2 = p.Length == 5 && p[0] == "css";
+        int o = v2 ? 1 : 0;
+        pos = new Point(int.Parse(p[o]), int.Parse(p[o + 1]));
+        css = v2 ? new Size(int.Parse(p[o + 2]), int.Parse(p[o + 3])) : new Size(DefaultWidth, ThinHeight);
+        Rectangle probe = new Rectangle(pos, new Size(100, 10));
+        foreach (Screen s in Screen.AllScreens)
+          if (s.WorkingArea.IntersectsWith(probe)) return true;   // still on a connected screen
       } catch { }
-      return Rectangle.Empty;
+      return false;
     }
 
     // App icon (window, Alt+Tab and tray): a rising price line on a dark tile, ending in a bright
