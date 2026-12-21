@@ -85,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, "application/json", b'{"error":"bad request"}')
         target = "%s?symbols=%s&range=%s&interval=%s" % (
             UPSTREAM, urllib.parse.quote(symbols, safe=","), rng, interval)
+        if (q.get("prepost") or [""])[0] == "1":  # pre-market and after-hours trades, asked for while the market is closed
+            target += "&includePrePost=true"
         self.relay(target, UA, "application/json", "application/json")
 
     def news(self, q):

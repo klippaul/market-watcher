@@ -105,6 +105,7 @@ namespace TickerApp {
         return;
       }
       string target = spark + "?symbols=" + Uri.EscapeDataString(symbols).Replace("%2C", ",") + "&range=" + range + "&interval=" + interval;
+      if (ctx.Request.QueryString["prepost"] == "1") target += "&includePrePost=true";   // pre-market and after-hours trades, asked for while the market is closed
       Pass(ctx, target, UserAgent, "application/json", "application/json");
     }
 

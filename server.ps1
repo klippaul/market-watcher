@@ -98,6 +98,7 @@ function Send-Spark($Context) {
     return
   }
   $target = $Upstream + '?symbols=' + [Uri]::EscapeDataString($symbols).Replace('%2C', ',') + "&range=$range&interval=$interval"
+  if ([string]$q['prepost'] -eq '1') { $target += '&includePrePost=true' }   # pre-market and after-hours trades, asked for while the market is closed
   Send-Relay $Context $target $UserAgent 'application/json' 'application/json'
 }
 

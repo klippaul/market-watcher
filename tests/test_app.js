@@ -9,7 +9,7 @@ const DEMO = 'http://localhost:8787/?demo', LIVE = 'http://localhost:8788/?newsg
 const shots = path.join(__dirname, 'shots');
 let failures = 0, mock = null;
 const check = (name, cond, detail) => { console.log((cond ? 'ok    ' : 'FAIL  ') + name + (cond || detail === undefined ? '' : '  -> ' + JSON.stringify(detail))); if (!cond) failures++; };
-const startMock = async regime => { mock = spawn('node', [path.join(__dirname, 'mock_yahoo.js'), '9911', regime], { stdio: 'ignore' }); await sleep(500); };
+const startMock = async (regime, clock) => { mock = spawn('node', [path.join(__dirname, 'mock_yahoo.js'), '9911', regime].concat(clock ? [String(clock)] : []), { stdio: 'ignore' }); await sleep(500); };   // clock: the time the mock feed pretends it is, in epoch seconds
 const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(300); };
 
 (async () => {
@@ -411,6 +411,95 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     check('quotes still show when history is unavailable, with no predictions invented', part.source === 'live' && part.preds === 0 && !part.outlook && part.movers > 0, part);
     await p3.locator('.srow[data-sym="XLK"]').click();
     check('without history the sector sheet says the outlook is unavailable and still lists its stocks', /has not loaded yet/.test(await p3.locator('#sx-none').innerText()) && await p3.locator('#sector-x [data-h]').count() === 0 && await p3.locator('#sx-mem tbody tr').count() >= 5);
+
+    // ── extended hours: pre-market and after-hours trades, shown only while the regular session is closed
+    const xo = await open(LIVE, 1600, 900);
+    check('while the market is open, extended hours are neither asked for nor shown', await xo.evaluate(() => marketState().key === 'open' && S.ext.at === 0 && !S.ext.busy && !document.querySelector('#a-ext') && !document.querySelector('.xh')));
+    await xo.close();
+    const xd = await open(DEMO, 680, 300);
+    check('simulated prices never show extended hours', await xd.evaluate(() => S.ext.at === 0 && !document.querySelector('.xh') && !document.querySelector('.chip .x')));
+    await xd.close();
+    // From here the mock feed and the page share a set clock, so the sessions keep New York hours whenever the tests run.
+    const ny0 = (() => { const n = Math.floor(Date.now() / 1000); return n - (n - 18000) % 86400; })(), clockAt = h => ny0 + h * 3600;
+    const openAt = async (clock, w, h, prep) => {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h } }), pg = await ctx.newPage();
+      pg.asked = [];
+      pg.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+      pg.on('pageerror', e => errors.push(e.message));
+      pg.on('request', r => { if (/[?&]prepost=1/.test(r.url())) pg.asked.push(r.url()); });
+      if (prep) await prep(ctx);
+      await pg.clock.setFixedTime(clock * 1000);
+      await pg.goto(LIVE); await live(pg);
+      await pg.waitForFunction(() => S.ext.at > 0 || S.ext.err); await sleep(300);
+      return pg;
+    };
+    // What the feed says, worked out here from the raw answer: a stock's latest bar, if it lies outside its regular session.
+    const feed = pg => pg.evaluate(async () => {
+      const syms = UNIVERSE.map(u => u.sym), out = {};
+      for (let i = 0; i < syms.length; i += 20) {
+        const j = await (await fetch('api/spark?symbols=' + syms.slice(i, i + 20).join(',') + '&range=1d&interval=5m&prepost=1')).json();
+        for (const r of j.spark.result) {
+          const R = r.response[0], t = R.timestamp || [], c = R.indicators.quote[0].close || [], reg = R.meta.tradingPeriods.regular[0][0];
+          if (!t.length) continue;
+          const ts = t[t.length - 1], px = c[c.length - 1];
+          if (ts < reg.start || ts > reg.end) out[r.symbol] = { kind: ts < reg.start ? 'pre' : 'post', price: px, close: R.meta.regularMarketPrice, pct: Math.abs((px / R.meta.regularMarketPrice - 1) * 100).toFixed(2) + '%' };
+        }
+      }
+      return out;
+    });
+    const tagged = (pg, sel, mark) => pg.evaluate(([sel, mark]) => [...new Set([...document.querySelectorAll(sel)].filter(b => b.querySelector(mark)).map(b => b.dataset.sym))].sort(), [sel, mark]);
+    const kindsOf = fx => [...new Set(Object.values(fx).map(x => x.kind))].join();
+    const money = v => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    await stopMock(); await startMock('bear', clockAt(7));           // 7:00 in New York: the pre-market
+    const xp = await openAt(clockAt(7), 680, 300);
+    let fx = await feed(xp), xs = Object.keys(fx).sort();
+    const watched = await xp.evaluate(() => stockStats().length);
+    check('in the pre-market the compact ticker shows a move for every stock that has traded, and for no other', /Pre-market/.test(await xp.locator('#t-status').innerText()) && kindsOf(fx) === 'pre' && xs.length >= 20 && xs.length < watched && same(await tagged(xp, '#tape-track .ti', '.xh'), xs) && same(await tagged(xp, '#board .chip', '.x'), xs) && await xp.locator('#t-idx .xh').count() === 0, { n: xs.length, watched });
+    const big = xs.slice().sort((a, b) => parseFloat(fx[b].pct) - parseFloat(fx[a].pct))[0];
+    const tag = await xp.evaluate(sym => { const b = document.querySelector(`#tape-track .ti[data-sym="${sym}"]`); return { text: b.querySelector('.xh').innerText.replace(/\s+/g, ' '), title: b.title, shown: b.querySelector('.p').textContent, chip: document.querySelector(`#board .chip[data-sym="${sym}"] .x`).textContent }; }, big);
+    check('the move is the latest pre-market trade measured from the last close', tag.text.startsWith('Pre') && tag.text.endsWith(fx[big].pct) && tag.chip.startsWith('Pre ') && tag.chip.endsWith(fx[big].pct) && tag.title.includes('Pre-market ' + money(fx[big].price)) && /last trade \d/.test(tag.title), { tag, want: fx[big] });
+    check('the regular-session price and statistics are left alone', tag.shown === money(fx[big].close) && fx[big].price !== fx[big].close && await xp.evaluate(sym => S.stats[sym].price === S.quotes[sym].price && Math.abs(S.stats[sym].chg - (S.quotes[sym].price / S.quotes[sym].prev - 1)) < 1e-12, big));
+    await xp.setViewportSize({ width: 900, height: 30 }); await sleep(300);
+    const xfit = await xp.evaluate(() => { const r = document.querySelector('#tape-track .ti .xh').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; });
+    check('the extended-hours move fits inside the thin bar', xfit.top >= 0 && xfit.bottom <= xfit.h, xfit);
+    await xp.setViewportSize({ width: 1600, height: 900 }); await sleep(300);
+    const card = await xp.evaluate(() => ({ title: document.querySelector('#a-ext h2').textContent, rows: [...document.querySelectorAll('#a-ext tbody tr')].map(tr => tr.dataset.sym), count: document.querySelector('#xh-count').textContent, first: document.querySelector('#a-movers > .card').id }));
+    const byMove = xs.slice().sort((a, b) => Math.abs(fx[b].price / fx[b].close - 1) - Math.abs(fx[a].price / fx[a].close - 1)).slice(0, 8);
+    check('the analysis view lists the largest pre-market moves above the movers', card.first === 'a-ext' && card.title.startsWith('Pre-market moves') && same(card.rows, byMove) && card.count.startsWith(`${xs.length} of ${watched} watched stocks have traded before the open`) && /do not feed the statistics, leans or alerts/.test(card.count), card);
+    await xp.locator(`#a-ext tr[data-sym="${big}"]`).click();
+    const line = await xp.locator('#xh-line').innerText();
+    const idle = await xp.evaluate(xs => stockStats().map(st => st.sym).filter(s => !xs.includes(s)), xs);
+    await xp.keyboard.press('Escape'); await xp.evaluate(sym => { S.selected = sym; renderDetail(); }, idle[0]);
+    const noLine = await xp.locator('#xh-line').count() === 0;
+    await xp.evaluate(() => { S.selected = '^GSPC'; renderDetail(); });
+    check('a detail sheet states the pre-market price with its time, and says nothing for a stock that has not traded or for an index', line.startsWith('Pre-market: ' + money(fx[big].price)) && line.includes(fx[big].pct) && line.includes('last close of ' + money(fx[big].close)) && /last trade \d/.test(line) && idle.length >= 3 && noLine && await xp.locator('#xh-line').count() === 0 && await xp.locator('#sheet .m-head').count() === 1, { line, idle: idle.length });
+    const relay = await xp.evaluate(async () => { const tp = async q => (await (await fetch('api/spark?symbols=AAPL&range=1d&interval=5m' + q)).json()).spark.result[0].response[0].meta.tradingPeriods; return { on: !Array.isArray(await tp('&prepost=1')), off: Array.isArray(await tp('')), other: Array.isArray(await tp('&prepost=true')) }; });
+    check('the relay asks the feed for extended hours only when told to', relay.on && relay.off && relay.other, relay);
+    await xp.close();
+
+    await stopMock(); await startMock('bear', clockAt(17));          // 17:00 in New York: after hours
+    const xa = await openAt(clockAt(17), 680, 300);
+    fx = await feed(xa); xs = Object.keys(fx).sort();
+    const atag = await xa.evaluate(sym => document.querySelector(`#tape-track .ti[data-sym="${sym}"] .xh`).innerText.replace(/\s+/g, ' '), xs[0]);
+    check('after the close the compact ticker shows after-hours moves, and a closing print does not count as one', /After hours/.test(await xa.locator('#t-status').innerText()) && kindsOf(fx) === 'post' && xs.length >= 20 && xs.length < watched && same(await tagged(xa, '#tape-track .ti', '.xh'), xs) && same(await tagged(xa, '#board .chip', '.x'), xs) && atag.startsWith('After') && atag.endsWith(fx[xs[0]].pct), { n: xs.length, atag });
+    await xa.setViewportSize({ width: 1600, height: 900 }); await sleep(300);
+    check('the analysis view lists after-hours moves', (await xa.locator('#a-ext h2').innerText()).startsWith('After-hours moves') && (await xa.locator('#xh-count').innerText()).startsWith(`${xs.length} of ${watched} watched stocks have traded after the close`) && await xa.locator('#a-ext thead th').nth(2).innerText() === 'After hours');
+    await xa.close();
+
+    await stopMock(); await startMock('bear', clockAt(22));          // 22:00 in New York: everything is closed
+    const xc = await openAt(clockAt(22), 1600, 900);
+    fx = await feed(xc); xs = Object.keys(fx).sort();
+    const asked = xc.asked.length;
+    await xc.evaluate(() => refresh(true)); await sleep(500); await xc.evaluate(() => refresh(true)); await sleep(500);
+    check('overnight the last after-hours moves stay on show without asking the feed again on every refresh', /Market closed/.test(await xc.locator('#a-status').innerText()) && asked >= 1 && xc.asked.length === asked && (await xc.locator('#a-ext h2').innerText()).startsWith('After-hours moves') && await xc.locator('#a-ext tbody tr').count() === Math.min(8, xs.length) && xs.length >= 20, { asked, later: xc.asked.length });
+    await xc.close();
+    const xold = await openAt(clockAt(22), 1600, 900, ctx => ctx.route(u => /prepost=1/.test(u.href), r => r.continue({ url: r.request().url().replace('&prepost=1', '') })));   // a server from before this feature ignores the request
+    check('a server that predates extended hours is reported, with nothing invented', /regular hours only/.test(await xold.locator('#xh-none').innerText()) && await xold.locator('#a-ext tbody tr').count() === 0 && await xold.evaluate(() => S.source === 'live' && Object.keys(S.ext.q).length === 0));
+    await xold.close();
+    const xbad = await openAt(clockAt(22), 1600, 900, ctx => ctx.route(u => /prepost=1/.test(u.href), r => r.fulfill({ status: 502, body: 'Bad Gateway' })));
+    check('if extended hours cannot be loaded the view says so and the regular figures stay live', /not available right now/.test(await xbad.locator('#xh-none').innerText()) && await xbad.evaluate(() => S.source === 'live') && await xbad.locator('#a-movers tbody tr[data-sym]').count() >= 10);
+    await xbad.close();
 
     check('no console or page errors', errors.length === 0, errors);
   } catch (e) { console.log('FAIL  test run crashed -> ' + e.message); failures++; }

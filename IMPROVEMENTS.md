@@ -15,7 +15,6 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Next up
 
-- [ ] **Pre-market and after-hours prices.** Show extended-hours moves when the regular session is closed.
 - [ ] **Run the tests on every pull request** with a GitHub Actions workflow.
 - [ ] **Accessibility pass.** Full keyboard navigation, screen-reader labels, and a table view for each chart.
 - [ ] **Lighter refresh.** Update only the numbers that changed instead of redrawing the whole analysis view each minute.
@@ -28,6 +27,7 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Done
 
+- [x] Pre-market and after-hours prices: while the regular session is closed, each stock's latest trade outside regular hours is shown against its last close, in the compact ticker, the analysis view and the detail sheet. Context only.
 - [x] One-week leans: every stock and market lean is a call on the coming week, scored five sessions later, and learned from one-week outcomes, so one-week simulation weights can drive them.
 - [x] Extra inputs and holding periods: five more price inputs that start at zero weight and are learned, and a simulation that can hold for a session, a week or a month, or buy the top fifth. Volume and news tone were checked and left out.
 - [x] Learning and simulation: the six signal weights learn from each scored session, and a simulation replays up to 10 years of real prices, practising on the older years and trading the unseen ones, against the starting rules, every watched stock and the S&P 500. The live scorecard stays separate from the replay.

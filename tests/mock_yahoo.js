@@ -5,7 +5,16 @@ const regime = process.argv[3] || 'bear';
 function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0}
 function gauss(r){let u=0;while(!u)u=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*r())}
-const now = Math.floor(Date.now()/1000), open = now - Math.max(60, Math.min(2*3600, (now - 18000) % 86400 - 60));   // the session opened today in New York time, even just after midnight
+// A fourth argument sets the clock (epoch seconds) for the extended-hours tests. The sessions then keep New York hours:
+// pre-market 4:00 to 9:30, regular 9:30 to 16:00, after hours 16:00 to 20:00. Before 9:30 the last regular session is
+// yesterday's, as it is on Yahoo. Without it the session opened up to two hours ago and is still open.
+const FAKE = +process.argv[4] || 0;
+const now = FAKE || Math.floor(Date.now()/1000), day0 = now - (now - 18000) % 86400;   // midnight in New York
+const todayOpen = day0 + 9.5*3600, PRE = FAKE && now < todayOpen;
+const open = FAKE ? (PRE ? todayOpen - 86400 : todayOpen) : now - Math.max(60, Math.min(2*3600, (now - 18000) % 86400 - 60));   // the last regular session's open: today in New York time, even just after midnight
+const close = open + 23400, rmt = FAKE ? close : now;
+const span = o => ({pre:{timezone:'EST',start:o-19800,end:o,gmtoffset:-18000},regular:{timezone:'EST',start:o,end:o+23400,gmtoffset:-18000},post:{timezone:'EST',start:o+23400,end:o+37800,gmtoffset:-18000}});
+const cur = span(FAKE ? todayOpen : open);   // Yahoo's currentTradingPeriod: today's hours, even before the open
 const rm = rng(42), mkt = []; for (let i=0;i<253;i++) mkt.push(gauss(rm)*0.009 + (regime==='bear' ? -0.0012 : 0.0006));
 function build(sym){
   const r = rng(hash(sym)); const beta = sym.startsWith('^') ? 1 : 0.5 + r()*1.2, idio = sym.startsWith('^') ? 0.001 : 0.006 + r()*0.014;
@@ -16,6 +25,16 @@ function build(sym){
   const intr=[], it=[]; for (let j=0;j<24;j++){ intr.push(j===5?null:+(prev*Math.exp(today*(j+1)/24 + gauss(r)*idio/8)).toFixed(2)); it.push(open+j*300); }
   const price = +(prev*Math.exp(today)).toFixed(2); intr[23]=price;
   return {c,t,prev,intr,it,price};
+}
+// Trades outside regular hours, as [time, price] pairs: before today's open in the pre-market, otherwise after the last close.
+// One stock in five has none, like a thinly traded name.
+function extBars(sym, b){
+  const r = rng(hash(sym+':ext')); if (r() < 0.2) return [];
+  let gap = gauss(r)*0.006; if (r() < 0.15) gap += (r() < 0.5 ? -1 : 1)*(0.03 + r()*0.04);
+  const n = 1 + Math.floor(r()*8), lag = 30 + Math.floor(r()*1500), out = [];
+  const from = PRE ? cur.pre.start : close, to = PRE ? now : Math.min(now, close + 14400);
+  for (let k=0;k<n;k++){ const ts = to - lag - (n-1-k)*300; if (ts > from) out.push([ts, +(b.price*Math.exp(gap*(k+1)/n + (k<n-1 ? gauss(r)*0.001 : 0))).toFixed(2)]); }
+  return out;
 }
 // Long daily histories (5y / 10y) for the simulation: a separate random walk per symbol, on the same weekday-less calendar.
 const LONG_N = {'5y': 1260, '10y': 2520}, rl = rng(99), mktL = []; for (let i=0;i<2520;i++) mktL.push(gauss(rl)*0.009 + 0.0003);
@@ -66,10 +85,20 @@ http.createServer((req,res)=>{
     return {symbol:sym,response:[{meta:{currency:'USD',symbol:sym,regularMarketTime:now,gmtoffset:-18000,regularMarketPrice:b.c[b.c.length-1],
       currentTradingPeriod:{pre:{start:open-19800,end:open},regular:{start:open,end:open+23400},post:{start:open+23400,end:open+37800}}},timestamp:b.t,indicators:{quote:[{close:b.c}]}}]}; }),error:null}}));
   const result = syms.filter(s=>s!=='PLTR').map(sym=>{ const b=build(sym);
-    const meta={currency:'USD',symbol:sym,regularMarketTime:now,gmtoffset:-18000,regularMarketPrice:b.price,chartPreviousClose: range==='1d'?b.prev:b.c[0],fiftyTwoWeekHigh:Math.max(...b.c.filter(Boolean),b.price),fiftyTwoWeekLow:Math.min(...b.c.filter(Boolean),b.price),regularMarketDayHigh:Math.max(...b.intr.filter(Boolean)),regularMarketDayLow:Math.min(...b.intr.filter(Boolean)),regularMarketVolume:12345678,shortName:sym+' Inc',
-      currentTradingPeriod:{pre:{start:open-19800,end:open},regular:{start:open,end:open+23400},post:{start:open+23400,end:open+37800}}};
+    const prepost = range==='1d' && u.searchParams.get('includePrePost')==='true', index = sym.startsWith('^');
+    const meta={currency:'USD',symbol:sym,regularMarketTime:rmt,hasPrePostMarketData:!index,gmtoffset:-18000,regularMarketPrice:b.price,chartPreviousClose: range==='1d'?b.prev:b.c[0],fiftyTwoWeekHigh:Math.max(...b.c.filter(Boolean),b.price),fiftyTwoWeekLow:Math.min(...b.c.filter(Boolean),b.price),regularMarketDayHigh:Math.max(...b.intr.filter(Boolean)),regularMarketDayLow:Math.min(...b.intr.filter(Boolean)),regularMarketVolume:12345678,shortName:sym+' Inc',
+      currentTradingPeriod:cur, tradingPeriods:[[span(open).regular]]};
     if (range==='1d') meta.previousClose=b.prev;
-    return {symbol:sym,response:[{meta, timestamp: range==='1d'?b.it:b.t.concat([open]), indicators:{quote:[{close: range==='1d'?b.intr:b.c.concat([b.price])}]}}]};
+    const it = FAKE ? b.it.map((_, j) => close - 300*(24 - j)) : b.it;   // a finished session's last regular bar starts five minutes before the close
+    if (prepost && !index) {   // Yahoo's shape with includePrePost=true: the periods split into pre, regular and post, and bars from all three
+      const t2 = span(PRE ? todayOpen : open); meta.tradingPeriods = {pre:[[t2.pre]], regular:[[t2.regular]], post:[[t2.post]]};
+      const x = FAKE ? extBars(sym, b) : [];
+      if (PRE) return {symbol:sym,response:[x.length ? {meta, timestamp:x.map(e=>e[0]), indicators:{quote:[{close:x.map(e=>e[1])}]}} : {meta, indicators:{quote:[{}]}}]};   // only today's pre-market so far, and nothing at all for a stock that has not traded
+      const early = FAKE ? [[open-1800, b.prev], [open-900, b.prev]] : [], print = FAKE ? [[close, b.price]] : [];   // the bar stamped at the close is the closing print
+      const all = early.concat(it.map((ts, j) => [ts, b.intr[j]]), print, x);
+      return {symbol:sym,response:[{meta, timestamp:all.map(e=>e[0]), indicators:{quote:[{close:all.map(e=>e[1])}]}}]};
+    }
+    return {symbol:sym,response:[{meta, timestamp: range==='1d'?it:b.t.concat([open]), indicators:{quote:[{close: range==='1d'?b.intr:b.c.concat([b.price])}]}}]};
   });
   res.end(JSON.stringify({spark:{result,error:null}}));
 }).listen(+process.argv[2]||9911,'127.0.0.1');
