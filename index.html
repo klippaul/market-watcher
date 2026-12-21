@@ -95,6 +95,11 @@ svg.sp .sp-base{stroke:var(--axis);stroke-width:1}
 .chip .d{font-size:12px;color:var(--ink)}
 /* move alert flag: the size of an unusually large move, in multiples of that stock's typical day */
 .fl{align-self:center;font-size:.66em;font-weight:650;line-height:1.3;padding:0 .32em;border-radius:.4em;color:var(--warn-ink);border:1px solid color-mix(in srgb,var(--warn) 65%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent);font-variant-numeric:tabular-nums}
+/* extended hours: the latest pre-market or after-hours trade, beside the regular-session figures */
+.xh{align-self:center;display:inline-flex;align-items:baseline;gap:.32em;font-size:.74em;margin-left:.15em;padding-left:.6em;border-left:1px solid var(--border);color:var(--ink2)}
+.xh i{font-style:normal;color:var(--muted)} .ti .xh .d{font-size:1em}
+.chip .x{font-size:10.5px;color:var(--ink2);white-space:nowrap}
+.xh-line{margin:6px 0 0;font-size:12.5px;line-height:1.45;color:var(--ink2)} .xh-line b{color:var(--ink);font-variant-numeric:tabular-nums}
 .chip{position:relative} .chip .fl{position:absolute;top:5px;right:6px;font-size:10px;background:var(--surface)}
 
 /* ───────── analysis ───────── */
@@ -551,11 +556,11 @@ async function fetchJson(url, ms) {
     return await r.json();
   } finally { clearTimeout(to); }
 }
-async function fetchSpark(symbols, range, interval) {
+async function fetchSpark(symbols, range, interval, prepost) {
   const batches = [];
   for (let i = 0; i < symbols.length; i += 20) batches.push(symbols.slice(i, i + 20));   // Yahoo caps spark at 20 symbols
   const one = async b => {
-    const url = `${API}/spark?symbols=${encodeURIComponent(b.join(','))}&range=${range}&interval=${interval}`;
+    const url = `${API}/spark?symbols=${encodeURIComponent(b.join(','))}&range=${range}&interval=${interval}${prepost ? '&prepost=1' : ''}`;   // prepost: include trades outside regular hours
     try { return parseSpark(await fetchJson(url)); }
     catch (e) { await new Promise(r => setTimeout(r, 600)); return parseSpark(await fetchJson(url)); }   // one retry
   };
@@ -695,6 +700,7 @@ async function refresh(manual) {
   const wait = S.source === 'demo' ? (FORCE_DEMO ? 5e3 : 30e3) : failed ? 30e3 : st === 'open' ? 60e3 : (st === 'pre' || st === 'post') ? 120e3 : 600e3;
   S.nextAt = Date.now() + wait;
   S.timer = setTimeout(refresh, wait);
+  extPump();
   newsPump();
 }
 
@@ -1493,6 +1499,80 @@ function sourceBadge(short) {
 }
 const statusHtml = ms => `<span class="dot"></span>${esc(ms.label)}`;
 
+/* ───────── extended hours: the latest pre-market or after-hours trade, shown only while the regular session is closed ─────────
+   The regular feed stops at the closing bell. While the market is closed, the same intraday chart is asked for again with
+   trades outside regular hours included, and each symbol's latest trade is kept when it falls before the open ("pre") or
+   after the close ("post") of its own session. The bar stamped exactly at the close is the closing print, not an
+   after-hours trade, so it does not count. Few shares change hands outside regular hours, so a price can be old or
+   jumpy: its time is always shown. This is context only. Every statistic, lean, scorecard entry, learned weight and
+   move alert keeps using regular-session prices. Indexes do not trade outside regular hours, so they have none. */
+S.ext = {q: {}, at: 0, err: '', busy: false};
+const EXT_SYMBOLS = ALL_SYMBOLS.filter(s => s[0] !== '^');
+const EXT_NAME = {pre: 'Pre-market', post: 'After hours'}, EXT_SHORT = {pre: 'Pre', post: 'After'};
+function extParse(list) {
+  const q = {}; let shaped = false;
+  for (const r of list) {
+    const m = r.meta, tp = m.tradingPeriods, split = tp && !Array.isArray(tp);
+    if (split && (tp.pre || tp.post)) shaped = true;            // the feed answered with extended hours included
+    if (m.hasPrePostMarketData === false || !r.t.length) continue;
+    const ts = r.t[r.t.length - 1], gmt = m.gmtoffset || 0, cur = m.currentTradingPeriod;
+    const regs = [split ? tp.regular || [] : tp || [], cur && cur.regular ? [cur.regular] : []].flat(3).filter(R => R && ok(R.start) && ok(R.end));
+    const R = regs.find(R => dayOf(R.start, gmt) === dayOf(ts, gmt));   // the regular session of the day this trade belongs to
+    if (!R) continue;                                                    // which side of a session it is on is unknown: show nothing
+    const kind = ts < R.start ? 'pre' : ts > R.end ? 'post' : null;
+    if (kind) q[r.symbol] = {price: r.c[r.c.length - 1], time: ts, kind};
+  }
+  return {q, shaped};
+}
+const extKind = () => { if (S.source !== 'live') return null; const k = marketState().key; return k === 'open' || k === 'demo' ? null : k === 'pre' ? 'pre' : 'post'; };
+function extOf(sym, kind) {
+  kind = kind === undefined ? extKind() : kind;
+  const x = kind && S.ext.q[sym], q = S.quotes[sym];
+  if (!x || x.kind !== kind || !q || !(q.price > 0) || !(x.time > q.time)) return null;   // must be newer than the regular close it is measured from
+  return {price: x.price, time: x.time, kind, base: q.price, chg: x.price / q.price - 1};
+}
+const extWhen = x => { const ms = x.time * 1000; return Date.now() - ms > 18 * 3600e3 ? new Date(ms).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) : timeFmt(ms); };
+function extTag(st, kind) { const x = extOf(st.sym, kind); return x ? `<span class="xh"><i>${EXT_SHORT[x.kind]}</i>${delta(x.chg)}</span>` : ''; }
+function extChip(st, kind) { const x = extOf(st.sym, kind); return x ? `<span class="x">${EXT_SHORT[x.kind]} ${fmtPct(x.chg)}</span>` : ''; }
+function extNote(st, kind) { const x = extOf(st.sym, kind); return x ? ` · ${EXT_NAME[x.kind]} ${fmtP(x.price)}, ${fmtPct(x.chg)} from the last close, last trade ${esc(extWhen(x))}` : ''; }
+function extLine(sym) {
+  const x = extOf(sym);
+  return x ? `<p class="xh-line" id="xh-line">${EXT_NAME[x.kind]}: <b>${fmtP(x.price)}</b> ${delta(x.chg)} from the last close of ${fmtP(x.base)}, last trade ${esc(extWhen(x))}. Trading is thin outside regular hours, so this is shown for context and changes nothing below.</p>` : '';
+}
+function extCard() {
+  const kind = extKind(); if (!kind) return '';
+  const X = S.ext, stocks = stockStats(), rows = stocks.map(st => ({st, x: extOf(st.sym, kind)})).filter(r => r.x).sort((a, b) => Math.abs(b.x.chg) - Math.abs(a.x.chg));
+  const head = `<h2>${kind === 'pre' ? 'Pre-market moves' : 'After-hours moves'} <span class="sub">latest trade outside regular hours, against the last close</span></h2>`;
+  const caveat = 'Few shares change hands outside regular hours, so these prices can jump or sit unchanged for a long time. They are shown for context and do not feed the statistics, leans or alerts. Indexes do not trade outside regular hours.';
+  if (!rows.length) {
+    const why = X.err ? `Extended-hours prices are not available right now: ${esc(X.err)}. The regular-session figures are not affected.`
+      : !X.at ? 'Loading extended-hours prices…'
+      : kind === 'pre' ? 'No watched stock has traded in the pre-market yet.' : 'No watched stock has traded after the close.';
+    return `<div class="card" id="a-ext">${head}<p class="hint" id="xh-none">${why}</p></div>`;
+  }
+  const row = r => `<tr data-sym="${esc(r.st.sym)}" tabindex="0"><td><span class="sym">${esc(r.st.sym)}</span> <span class="tag">${esc(r.st.sector.short)}</span><span class="nm">${esc(r.st.name)}</span></td><td class="num">${fmtP(r.x.base)}</td><td class="num">${fmtP(r.x.price)}</td><td class="num">${delta(r.x.chg)}</td><td class="num">${esc(extWhen(r.x))}</td></tr>`;
+  return `<div class="card" id="a-ext">${head}<table><thead><tr><th>Stock and sector</th><th>Last close</th><th>${EXT_NAME[kind]}</th><th>Change</th><th title="When the latest trade outside regular hours happened">Last trade</th></tr></thead><tbody>${rows.slice(0, 8).map(row).join('')}</tbody></table>
+    <p class="hint" id="xh-count" style="margin:8px 0 0">${rows.length} of ${stocks.length} watched stocks have traded ${kind === 'pre' ? 'before the open' : 'after the close'}${rows.length > 8 ? ', the 8 largest moves are listed' : ''}. ${caveat}${X.err ? ` The latest update failed (${esc(X.err)}), so these may be out of date.` : ''}</p></div>`;
+}
+// Runs after each refresh, like the news: asks for extended-hours trades only while the regular session is closed.
+async function extPump() {
+  const X = S.ext;
+  if (X.busy || FORCE_DEMO || S.source !== 'live' || location.protocol === 'file:') return;
+  const key = marketState().key;
+  if (key === 'open') { X.q = {}; X.at = 0; X.err = ''; return; }
+  if (key === 'closed' && X.at && Date.now() - X.at < 30 * 60e3) return;   // nothing trades overnight or at the weekend, so there is no need to ask every ten minutes
+  X.busy = true;
+  try {
+    const got = extParse(await fetchSpark(EXT_SYMBOLS, '1d', '5m', true));
+    X.q = got.q; X.at = Date.now();
+    X.err = got.shaped ? '' : 'the price feed answered with regular hours only. If Ticker was just updated, close it and open it again so that its local server is the new one';
+  } catch (e) {
+    X.err = 'the request failed (' + (e && e.message || e) + ')';
+    if (Date.now() - X.at > 20 * 60e3) X.q = {};                          // do not keep showing prices that can no longer be refreshed
+  } finally { X.busy = false; }
+  try { if (Object.keys(S.stats).length) render(); } catch (e) { console.error(e); }
+}
+
 /* ───────── news ─────────
    Free sources only, no keys. Relayed by the local server (a page may not call these sites itself):
    · Google News RSS, limited to the outlets below with site: filters
@@ -1761,7 +1841,7 @@ function tapeNewsItem(n) {
 }
 
 /* ───────── render: compact ticker ───────── */
-function tapeItem(st) { return `<button class="ti" data-sym="${esc(st.sym)}" title="${esc(st.name)}${st.sector ? ' · ' + esc(st.sector.name) : ''}${alertNote(st)}"><b>${esc(st.sym.replace('^', ''))}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}${alertFlag(st)}</button>`; }
+function tapeItem(st) { return `<button class="ti" data-sym="${esc(st.sym)}" title="${esc(st.name)}${st.sector ? ' · ' + esc(st.sector.name) : ''}${alertNote(st)}${extNote(st)}"><b>${esc(st.sym.replace('^', ''))}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}${alertFlag(st)}${extTag(st)}</button>`; }
 function chipHtml(st) { return `<button class="chip" data-sym="${esc(st.sym)}" style="${heatStyle(st.chg)}" title="${esc(st.name)} · ${fmtP(st.price)}"><b>${esc(st.sym)}</b><span class="d">${fmtPct(st.chg)}</span></button>`; }
 function renderTicker() {
   const ms = marketState(), stocks = stockStats();
@@ -1774,7 +1854,7 @@ function renderTicker() {
   track.innerHTML = items + `<span class="dup" aria-hidden="true" style="display:contents">${items}</span>`;
   const half = track.scrollWidth / 2;
   if (half > 0) { const dur = Math.round(half / 55); if (track.dataset.dur !== String(dur)) { track.style.animationDuration = dur + 's'; track.dataset.dur = dur; } }
-  $('#board').innerHTML = stocks.slice().sort((a, b) => b.chg - a.chg).map(st => `<button class="chip" data-sym="${esc(st.sym)}" style="${heatStyle(st.chg)}" title="${esc(st.name)}${alertNote(st)}"><b>${esc(st.sym)}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}${alertFlag(st)}</button>`).join('');
+  $('#board').innerHTML = stocks.slice().sort((a, b) => b.chg - a.chg).map(st => `<button class="chip" data-sym="${esc(st.sym)}" style="${heatStyle(st.chg)}" title="${esc(st.name)}${alertNote(st)}${extNote(st)}"><b>${esc(st.sym)}</b><span class="p">${fmtP(st.price)}</span>${delta(st.chg)}${extChip(st)}${alertFlag(st)}</button>`).join('');
 }
 
 /* ───────── render: analysis ───────── */
@@ -1839,7 +1919,7 @@ function renderAnalysis() {
 
   // movers
   const gainers = sorted.filter(s => s.chg > 0).slice(0, 8), losers = sorted.filter(s => s.chg < 0).slice(-8).reverse();
-  $('#a-movers').innerHTML =
+  $('#a-movers').innerHTML = extCard() +
     moversCard('Biggest gainers', sess, gainers, 'No watched stock is up.') +
     moversCard('Biggest losers', sess, losers, 'No watched stock is down.') +
     moversCard('Most unusual moves', 'largest relative to each stock\'s own typical day', unusual.slice(0, 5), 'Not enough history yet.');
@@ -2015,7 +2095,7 @@ function renderDetail() {
   const stat = (l, v) => `<div><span>${l}</span><b>${v}</b></div>`;
   const label = pr ? (pr.dir > 0 ? 'Leans up over the next week' : pr.dir < 0 ? 'Leans down over the next week' : 'No clear edge') : '';
   $('#sheet').innerHTML = `
-    <div class="m-head"><h2>${esc(sym.replace('^', ''))}</h2><span class="nm">${esc(st.name)}${st.sector && st.kind === 'stock' ? ' · ' + sectorLink(st.sector) : ''}</span><span class="px">${fmtP(st.price)} ${delta(st.chg)}</span><button class="icon-btn" data-act="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>
+    <div class="m-head"><h2>${esc(sym.replace('^', ''))}</h2><span class="nm">${esc(st.name)}${st.sector && st.kind === 'stock' ? ' · ' + sectorLink(st.sector) : ''}</span><span class="px">${fmtP(st.price)} ${delta(st.chg)}</span><button class="icon-btn" data-act="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>${extLine(sym)}
     <div class="m-grid"><div>
       <div class="lg"><span><i style="background:var(--s1)"></i>Daily close, 1 year</span>${ok(st.ma50) ? '<span><i style="background:var(--s2)"></i>50-day average</span>' : ''}${ok(st.ma200) ? '<span><i style="background:var(--s3)"></i>200-day average</span>' : ''}</div>
       <div class="chart" id="chart"></div>

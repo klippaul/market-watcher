@@ -59,6 +59,7 @@ Tip: on Windows, PowerToys "Always on Top" (`Win+Ctrl+T`) will pin the compact t
 
 ## What the analysis shows
 
+- **Pre-market and after-hours moves:** while the regular session is closed, the latest trade outside regular hours for each stock, against its last close. See [Pre-market and after-hours prices](#pre-market-and-after-hours-prices).
 - **Biggest movers:** top gainers, top losers, and the most unusual moves (each stock's move measured against its own typical day).
 - **Sectors:** all 11 sectors ranked over 1 day, 5 days, 1 month, or 3 months, with the best and worst stock in each, plus a cyclical-versus-defensive rotation read.
 - **Sector outlook:** predicted winning and losing sectors versus the S&P 500 over the short term (1 to 2 weeks), medium term (1 to 3 months), and long term (6 to 12 months), each with its reasons, a counterpoint, a full ranking of all 11 sectors, and horizon-level caveats.
@@ -131,6 +132,22 @@ If the feed cannot be reached, the app falls back in this order and always tells
 
 Add `?demo` to the address to force demo mode.
 
+### Pre-market and after-hours prices
+
+US stocks also trade before the open (4:00 to 9:30 AM Eastern) and after the close (4:00 to 8:00 PM). While the regular session is closed, the app asks the same feed for those trades and shows each stock's latest one next to its regular figures:
+
+- **Compact ticker:** a small `Pre ▲0.42%` or `After ▼1.10%` after the regular change, in the tape and on the heat board. Hover for the price and the time of the trade.
+- **Analysis view:** a "Pre-market moves" or "After-hours moves" card above the movers lists the eight largest, and says how many watched stocks have traded.
+- **Detail sheet:** one line under the name with the price, the change, and the time.
+
+The change is measured from the last regular close. Overnight and at the weekend, the last after-hours trades stay on show. Things to know:
+
+- Few shares change hands outside regular hours, so a price can jump on one small trade or sit unchanged for a long time. The time of the trade is always shown.
+- A stock that has not traded outside regular hours shows nothing, and so do the indexes, which only exist during the regular session.
+- It is context only. The statistics, the leans, the scorecard, the learning and the move alerts keep using regular-session prices.
+- Saved prices and demo prices never show extended hours.
+- If you run the script version, the local server (`server.ps1` or `server.py`) has to be the one that came with this `index.html`. An older server answers with regular hours only, and the app says so.
+
 ### News
 
 Everything here is free and needs no key. The local server relays three fixed sources and nothing else:
@@ -190,7 +207,7 @@ Both servers accept `--port`/`-Port` to change the port, `--no-open`/`-NoOpen` t
 
 ## Development
 
-`tests/run.sh` starts two local servers (one against a mock price feed) and runs about 100 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
+`tests/run.sh` starts two local servers (one against a mock price feed) and runs about 130 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
 
 The Windows app builds with `dotnet build windows/Ticker.csproj -c Release` (the .NET SDK can build it on Linux or Mac too). GitHub Actions also runs `Ticker.exe --selftest` on a Windows machine, which checks the relay, loads the page in WebView2 and saves screenshots of both views, then builds the installer with Inno Setup and installs and uninstalls it. Every change merged into `main` is published as a new release automatically (a pushed `v*` tag also publishes one).
 
