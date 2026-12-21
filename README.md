@@ -120,6 +120,17 @@ Read the results with care. The watchlist is today's list, which favors stocks t
 - **It does not hold everywhere.** In a separate check on two earlier stretches, the same setup beat holding everything from late 2020 to 2023 ($1.50 against $1.28) but not from late 2017 to mid 2020 ($1.34 against $1.54). That check practised partly on years after the ones it was tested on, and it counted dividends.
 - **Two other inputs were dropped.** Daily trading volume was tested and showed no edge, so it is not used. It would also have needed a slower, per-stock price feed. News tone cannot be tested, because there is no free archive of ten years of headlines, so news stays context only.
 
+### Paper account
+
+The **Paper account** section follows $1,000 of pretend money that trades the one-week leans from the day it opened, going forward only. The app on your computer does not trade. A scheduled GitHub Actions job (`.github/workflows/paper.yml`) runs `paper/run.js` every hour of the trading day: it opens this same app headless, lets it load live prices and make its leans, and then trades or just updates the value. Every run is committed to the `paper-trading` branch, so each decision is public and timestamped before its outcome is known. The section reads `paper/account.json` from that branch.
+
+- **When it trades:** once a week, on the first run at least 30 minutes after the open. The very first run that can trade opens the account and buys straight away.
+- **What it holds:** the fifth of watched stocks with the highest lean scores, in equal slices. A holding stays while it remains in the top two-fifths, which saves costs. A stock that leans down is never bought, and its slice stays in cash. Trades smaller than $5, or than a tenth of a slice, are skipped.
+- **Which leans:** on its first run it replays ten years of prices (the Simulation below, with one-week holds, eleven inputs and top-fifth trading) and starts from the weights that replay learned. After that it keeps learning from its own scored live leans. The replay only uses prices from before the account opened.
+- **Costs:** a commission-free US broker with fractional shares. That means $0 commission and no account fee. Each buy fills 0.05% above the quote and each sale 0.05% below, for spread and slippage. Each sale also pays the SEC Section 31 fee ($20.60 per million dollars sold, the rate since April 4, 2026) and the FINRA trading activity fee ($0.000195 a share, capped at $9.79). Both fees are rounded up to the cent.
+- **The comparison:** the same $1,000 put into the S&P 500 at the same moment, paying the same spread. Both are price only, without dividends.
+- **The bar for real money:** at least 26 weeks of results, ahead of the S&P 500 after costs, with weekly gains steady enough that luck is an unlikely explanation (a t-score of 2 or more on the weekly margin over the index). The section says whether that bar has been met.
+
 ## Where the data comes from
 
 Prices come from Yahoo Finance's public chart feed, which needs no API key. It is an unofficial feed: quotes can lag, and Yahoo could change or limit it at any time.
@@ -200,6 +211,7 @@ If you run the script version on Windows, notifications need the `window.ps1` th
 | `server.py` | Local server for Mac, Linux, or Windows with Python |
 | `windows/` | The installed Windows app: `Ticker.exe` source (C#, WebView2), its icon, and the Inno Setup installer script |
 | `.github/workflows/windows.yml` | Builds, self-tests and packages the Windows app on every push; a `v*` tag publishes a release |
+| `paper/run.js`, `.github/workflows/paper.yml` | The paper account's hourly run, and the schedule that starts it |
 | `tests/` | Browser tests and a mock price and news feed |
 | `IMPROVEMENTS.md` | The backlog the weekly improvement run works from |
 
@@ -207,7 +219,7 @@ Both servers accept `--port`/`-Port` to change the port, `--no-open`/`-NoOpen` t
 
 ## Development
 
-`tests/run.sh` starts two local servers (one against a mock price feed) and runs about 130 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
+`tests/run.sh` starts two local servers (one against a mock price feed) and runs about 145 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
 
 The Windows app builds with `dotnet build windows/Ticker.csproj -c Release` (the .NET SDK can build it on Linux or Mac too). GitHub Actions also runs `Ticker.exe --selftest` on a Windows machine, which checks the relay, loads the page in WebView2 and saves screenshots of both views, then builds the installer with Inno Setup and installs and uninstalls it. Every change merged into `main` is published as a new release automatically (a pushed `v*` tag also publishes one).
 

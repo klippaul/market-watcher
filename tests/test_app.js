@@ -501,6 +501,64 @@ const stopMock = async () => { if (mock) mock.kill(); mock = null; await sleep(3
     check('if extended hours cannot be loaded the view says so and the regular figures stay live', /not available right now/.test(await xbad.locator('#xh-none').innerText()) && await xbad.evaluate(() => S.source === 'live') && await xbad.locator('#a-movers tbody tr[data-sym]').count() >= 10);
     await xbad.close();
 
+    // ── paper account: the trading rules (pure), the section that shows the account, and one scheduled run against the mock feed
+    p = await open(DEMO, 1600, 900);
+    const pr = await p.evaluate(() => {
+      const rank = [], px = {};
+      for (let i = 0; i < 50; i++) { const s = 'S' + i; px[s] = 100 + i; rank.push({s, x: 0.5 - i * 0.02, dir: i === 1 ? -1 : 1}); }   // S1 leans down despite its high score
+      const m = (o) => Object.assign({at: 1e12, day: 20808, open: true, mins: 60, px, spx: 6000, rank}, o);
+      const early = paperStep(null, m({mins: 10})), shut = paperStep(null, m({open: false}));
+      const a1 = paperStep(null, m());
+      const a2 = paperStep(a1, m({at: 1e12 + 36e5, mins: 120}));                                 // same week: marks only
+      const px2 = Object.assign({}, px, {S0: 150});
+      const rank2 = rank.map((r, i) => i === 3 ? Object.assign({}, r, {x: -0.3, dir: -1}) : i === 30 ? Object.assign({}, r, {x: 0.9}) : r);
+      const a3 = paperStep(a2, m({at: 1e12 + 7 * 864e5, day: 20815, px: px2, spx: 6100, rank: rank2}));   // next week
+      const held1 = Object.keys(a1.pos).sort(), sells = a3.trades.filter(t => t.side === 'sell'), buys3 = a3.trades.filter(t => t.side === 'buy' && t.at > a1.at);
+      return {early, shut, held1, n1: a1.trades.length, cash1: a1.cash, v1: a1.marks[0].v, t2: a2.trades.length - a1.trades.length, marks2: a2.marks.length, runs2: a2.runs,
+        held3: Object.keys(a3.pos).sort(), sells: sells.map(t => [t.s, t.fee, t.why]), buys3: buys3.map(t => t.s), w: a3.weeks.map(w => [w.v1 != null, w.up, w.p.length]),
+        fees: a3.fees, fee1: paperFees(1, 1e6), fee2: paperFees(100000, 50)};
+    });
+    check('the paper account does not open before the session has run 30 minutes, nor while the market is shut', pr.early === null && pr.shut === null);
+    check('it opens with $1,000 and buys the top fifth in equal slices, skipping a stock that leans down', pr.n1 === 10 && pr.held1.length === 10 && !pr.held1.includes('S1') && pr.held1.includes('S10') && !pr.held1.includes('S11') && pr.cash1 >= 0 && pr.cash1 < 5 && pr.v1 > 999 && pr.v1 < 1000, pr);
+    check('later runs in the same week only mark the account to market', pr.t2 === 0 && pr.marks2 === 1 && pr.runs2 === 2);
+    check('next week it sells a pick that turned down, trims the winner, buys the new leader, and pays the sale fees', pr.sells.some(s => s[0] === 'S3' && /leans down/.test(s[2]) && s[1] >= 0.02) && pr.sells.some(s => s[0] === 'S0' && /trim/.test(s[2])) && pr.buys3.includes('S30') && !pr.held3.includes('S3') && pr.held3.length === 10, pr);
+    check('the week just ended is closed with its result', JSON.stringify(pr.w[0]) === '[true,1,10]' && pr.w[1][0] === false, pr.w);
+    check('sale fees follow the SEC and FINRA rates, rounded up to the cent', pr.fee1.sec === 20.6 && pr.fee1.taf === 0.01 && pr.fee2.taf === 9.79 && pr.fee2.sec === 0.01, [pr.fee1, pr.fee2]);
+    await p.close();
+
+    const paperPage = async (route) => {
+      const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+      await ctx.route(/paper-trading\/paper\/account\.json/, route);
+      const pg = await ctx.newPage(); pg.on('pageerror', e => errors.push(e.message));
+      await pg.goto(DEMO); await pg.waitForSelector('#boot', { state: 'detached' }); await sleep(800);
+      return pg;
+    };
+    let pp = await paperPage(r => r.fulfill({ status: 404, body: '404: Not Found' }));
+    check('before the account opens, the section says when it will', /has not opened yet/.test(await pp.locator('#pp-none').innerText()));
+    await pp.close();
+    const acctFile = await (async () => { const q = await (await browser.newContext()).newPage(); await q.goto(DEMO); await q.waitForSelector('#boot', { state: 'detached' });
+      return q.evaluate(() => { const rank = [], px = {}; for (let i = 0; i < 30; i++) { px['T' + i] = 50 + i; rank.push({s: 'T' + i, x: 0.4 - i * 0.03, dir: 1}); }
+        let a = paperStep(null, {at: 1e12, day: 20808, open: true, mins: 45, px, spx: 6000, rank});
+        a = paperStep(a, {at: 1e12 + 7 * 864e5, day: 20815, open: true, mins: 45, px: Object.assign({}, px, {T0: 60}), spx: 6060, rank});
+        a.model = {use: true, from: 'the Dec 2026 ten-year replay', days: 3, w: [], scored: [[20800, 40, 22], [20801, 40, 21]]}; return a; }); })();
+    pp = await paperPage(r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(acctFile) }));
+    const ppText = await pp.locator('#a-paper').innerText();
+    check('the paper account section shows value, the S&P 500 comparison, holdings, weeks and trades', /Account value/.test(ppText) && /Same \$1,000 in the S&P 500/.test(ppText) && await pp.locator('#pp-hold tbody tr').count() === 6 && await pp.locator('#pp-weeks tbody tr').count() === 2 && await pp.locator('#pp-trades tbody tr').count() >= 1, ppText.slice(0, 300));
+    check('it states the bar for real money and that it has not been met', /Ready for real money\?\s*Not yet/.test(await pp.locator('#pp-verdict').innerText()) && /1 so far/.test(await pp.locator('#pp-verdict').innerText()));
+    check('it shows the trading job’s own scorecard', /54% of its one-week leans were right \(43 of 80, 2 sessions\)/.test(await pp.locator('#pp-model').innerText()));
+    await pp.close();
+
+    await stopMock(); await startMock('bull', clockAt(11));          // 11:00 in New York: the session is 90 minutes old
+    const ledger = require('fs').mkdtempSync(path.join(require('os').tmpdir(), 'paper-'));
+    const runOnce = clk => new Promise(res => { let out = ''; const c = spawn('node', [path.join(__dirname, '..', 'paper', 'run.js'), ledger, '--port', '8799', '--clock', String(clk)], { env: Object.assign({}, process.env, { TICKER_UPSTREAM: 'http://127.0.0.1:9911/spark', TICKER_NEWS_UPSTREAM: 'http://127.0.0.1:9911' }) });
+      c.stdout.on('data', d => out += d); c.on('exit', code => res({ code, out })); });
+    const pr1 = await runOnce(clockAt(11));
+    const acct = JSON.parse(require('fs').readFileSync(path.join(ledger, 'paper', 'account.json'), 'utf8')), saved = JSON.parse(require('fs').readFileSync(path.join(ledger, 'paper', 'storage.json'), 'utf8'));
+    check('a scheduled run opens the account, starts from the replay’s weights, and saves the account and the app’s scorecard', pr1.code === 0 && acct.trades.length >= 5 && Object.keys(acct.pos).length >= 5 && acct.replay && acct.replay.ok && acct.model.use && /replay/.test(acct.model.from) && 'ticker-learn-v2' in saved && 'ticker-score-v2' in saved, pr1.out);
+    const pr2 = await runOnce(clockAt(12));
+    const acct2 = JSON.parse(require('fs').readFileSync(path.join(ledger, 'paper', 'account.json'), 'utf8'));
+    check('a second run the same day trades nothing and keeps the account', pr2.code === 0 && acct2.trades.length === acct.trades.length && acct2.runs === 2 && /0 trades this run/.test(pr2.out), pr2.out);
+
     check('no console or page errors', errors.length === 0, errors);
   } catch (e) { console.log('FAIL  test run crashed -> ' + e.message); failures++; }
   await stopMock(); await browser.close();

@@ -1,0 +1,58 @@
+# The paper account: $1,000 of pretend money that trades the app's one-week leans, going forward only.
+# Every hour of the US trading day this opens the app headless (paper/run.js), lets it load live prices and make its leans,
+# and trades or marks the account. The account lives on the paper-trading branch, one commit per run, so every decision is
+# public and timestamped before its outcome is known. The app's "Paper account" section reads it from there.
+# Weekdays at 17 past each hour from 14:17 to 21:17 UTC covers 9:17 AM to 4:17 PM New York time in winter (10:17 to 5:17 in
+# summer). GitHub can start scheduled runs late; the script only trades during the regular session, once a week, and
+# otherwise just marks the account. Holidays need no special case: the market simply is not open.
+name: Paper account
+
+on:
+  schedule:
+    - cron: '17 14-21 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paper-account
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Open the ledger (the paper-trading branch)
+        run: |
+          if git fetch --depth 1 origin paper-trading; then
+            git worktree add ledger FETCH_HEAD
+            git -C ledger checkout -B paper-trading
+          else
+            git worktree add --orphan -b paper-trading ledger
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install headless Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+
+      - name: Run the paper account
+        run: node paper/run.js ledger
+
+      - name: Save the run
+        run: |
+          cd ledger
+          [ -f paper/README.md ] || printf '%s\n' '# Paper account ledger' '' 'Written by the "Paper account" workflow on main. account.json holds the account (holdings, every trade, weekly results); storage.json the app'"'"'s scorecard and learned weights. Pretend money, not financial advice.' > paper/README.md
+          git add -A paper
+          if git diff --cached --quiet; then echo "Nothing changed"; exit 0; fi
+          git -c user.name="Ticker paper account" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "$(cat paper/last-run.txt 2>/dev/null || echo 'Paper account run')"
+          for i in 1 2 3; do git push origin paper-trading && exit 0; sleep $((i * 5)); git pull --rebase origin paper-trading || true; done
+          exit 1
