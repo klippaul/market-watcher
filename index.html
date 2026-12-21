@@ -324,6 +324,7 @@ button.wl-chip.al-hit{color:var(--ink)} button.wl-chip.al-hit i{color:var(--warn
 .chart .dot{stroke:var(--surface);stroke-width:2}
 .lg{display:flex;gap:14px;font-size:11.5px;color:var(--ink2);margin:2px 0 4px;flex-wrap:wrap}
 .lg i{display:inline-block;width:14px;height:2px;border-radius:1px;vertical-align:middle;margin-right:5px}
+.pp-verdict{font-size:12.5px;margin:10px 0 4px;padding:7px 10px;border-radius:8px;background:var(--panel2,rgba(127,127,127,.08))} .pp-verdict.up{outline:1px solid currentColor}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px 12px;margin-top:10px}
 .stats div{min-width:0} .stats span{display:block;font-size:11px;color:var(--muted)} .stats b{font-weight:600;font-variant-numeric:tabular-nums}
 .sig{width:100%;margin-top:8px} .sig td{font-size:12px;padding:4px 4px}
@@ -380,6 +381,7 @@ button.wl-chip.al-hit{color:var(--ink)} button.wl-chip.al-hit i{color:var(--warn
   </div>
   <div class="card sect" id="a-news"></div>
   <div class="card sect" id="a-outlook"></div>
+  <div class="card sect" id="a-paper"></div>
   <div class="card sect" id="a-score"></div>
   <div class="card sect" id="a-learn"></div>
   <div class="card sect" id="a-sim"></div>
@@ -1471,6 +1473,205 @@ document.addEventListener('click', ev => {
   }
 }, true);
 
+/* ───────── paper account: $1,000 of pretend money that trades the one-week leans, going forward only ─────────
+   A scheduled GitHub Actions job (.github/workflows/paper.yml, paper/run.js) opens this app every hour of the trading day, lets
+   it load live prices and make its leans, and calls paperStep(). Once a week, at least half an hour after the open, it sells
+   and buys to hold the fifth of watched stocks with the strongest up leans, equal-weighted. Every other run only marks the
+   account to the latest prices. Each run commits the account to the paper-trading branch, so the history of every decision
+   is public and timestamped before the outcome is known. This window only reads that file; it never trades.
+   Costs are those of a commission-free US broker with fractional shares (Fidelity, Schwab, Alpaca and others): no
+   commission or account fee, the SEC fee and FINRA trading activity fee on every sale, and a 0.05% spread and slippage
+   charge on every buy and sale. Dividends are left out, so results are slightly understated. */
+const PAPER_URL = PARAMS.get('paper') || 'https://raw.githubusercontent.com/klippaul/market-watcher/paper-trading/paper/account.json';
+const PAPER = {
+  start: 1000,            // dollars
+  commission: 0,          // per trade
+  spread: 0.0005,         // paid on each side: buys fill 0.05% above the quote, sales 0.05% below
+  secRate: 20.60 / 1e6,   // SEC Section 31 fee on sale proceeds, from Apr 4, 2026 (sec.gov fee rate advisory 2026-2)
+  tafRate: 0.000195, tafMax: 9.79,   // FINRA trading activity fee per share sold, 2026-2027 schedule
+  waitMin: 30,            // minutes after the open before trading, so opening-auction swings are not chased
+  pick: 0.2, keep: 0.4,   // buy the top fifth by lean score; keep a holding while it stays in the top two-fifths
+  minTrade: 5,            // dollars: no trade is smaller than this, nor than a tenth of a slice
+  pass: {weeks: 26, t: 2} // the bar for real money: half a year of weekly results, beating the S&P 500 by more than luck explains
+};
+const cents = x => Math.round(x * 100) / 100;
+const upCents = x => x > 0 ? Math.ceil(x * 100 - 1e-6) / 100 : 0;   // regulators' fees are rounded up to the next cent
+const weekOf = day => Math.floor((day + 3) / 7);   // day = days since 1970-01-01; weeks run Monday to Sunday
+function paperFees(sh, value) { return {sec: upCents(value * PAPER.secRate), taf: upCents(Math.min(PAPER.tafMax, sh * PAPER.tafRate))}; }
+function paperValue(a, px) { let v = a.cash; for (const s in a.pos) v += a.pos[s].sh * ((px && px[s]) || a.px[s] || 0); return v; }
+// The weekly results so far: each closed week's return against the S&P 500's, and how many of that week's picks rose.
+function paperWeeks(a) {
+  const w = a.weeks.filter(x => x.v1 != null);
+  const ex = w.map(x => (x.v1 / x.v0 - 1) - (x.m1 / x.m0 - 1));
+  const mu = ex.length ? mean(ex) : 0, sd = stdev(ex), t = ex.length > 2 && sd > 0 ? mu / (sd / Math.sqrt(ex.length)) : 0;
+  return {w, ex, mu, sd, t, beat: ex.filter(x => x > 0).length, up: w.reduce((s, x) => s + (x.up || 0), 0), picks: w.reduce((s, x) => s + x.p.length, 0)};
+}
+/* One run. a: the account (null before it opens). m: what the app sees right now:
+   {at (ms), day, open (regular session under way), mins (since the open), px {sym: price}, spx (S&P 500 level),
+    rank [{s, x (lean score), dir}] for the stocks quoted in this session}.
+   Returns the updated account (a new object), or null while there is nothing to open. */
+function paperStep(a0, m) {
+  let a = a0 ? JSON.parse(JSON.stringify(a0)) : null;
+  const canTrade = m.open && m.mins >= PAPER.waitMin && m.rank.length >= 5 && m.spx > 0;
+  if (!a) {
+    if (!canTrade) return null;
+    a = {v: 1, opened: m.at, day0: m.day, m0: m.spx, cash: PAPER.start, pos: {}, px: {}, week: null, weeks: [], trades: [], marks: [],
+      fees: {spread: 0, sec: 0, taf: 0, commission: 0}, runs: 0, rules: Object.assign({}, PAPER)};
+  }
+  for (const s in m.px) if (m.px[s] > 0 && (a.pos[s] || s in a.px)) a.px[s] = m.px[s];
+  if (canTrade && weekOf(m.day) !== a.week) paperRebalance(a, m);
+  const v = cents(paperValue(a, m.px)), mk = {d: m.day, at: m.at, v, m: m.spx > 0 ? m.spx : (a.marks.length ? a.marks[a.marks.length - 1].m : a.m0)};
+  if (a.marks.length && a.marks[a.marks.length - 1].d === m.day) a.marks[a.marks.length - 1] = mk; else a.marks.push(mk);
+  a.at = m.at; a.runs++;
+  return a;
+}
+function paperRebalance(a, m) {
+  const px = s => m.px[s] || a.px[s];
+  const v0 = paperValue(a, m.px), last = a.weeks[a.weeks.length - 1];
+  if (last && last.v1 == null) {   // close the week just ended, at the prices the new week trades at
+    last.v1 = cents(v0); last.m1 = m.spx; last.up = last.p.filter(p => px(p[0]) > p[2]).length;
+  }
+  const order = m.rank.filter(r => m.px[r.s] > 0).sort((x, y) => y.x - x.x), n = order.length;
+  const nPick = Math.max(1, Math.round(n * PAPER.pick)), nKeep = Math.round(n * PAPER.keep), place = {};
+  order.forEach((r, i) => place[r.s] = i);
+  const want = [];
+  for (const s in a.pos) if (place[s] != null && place[s] < nKeep && order[place[s]].dir >= 0) want.push(s);   // still near the top and not leaning down
+  want.sort((x, y) => place[x] - place[y]); want.splice(nPick);
+  for (const r of order) { if (want.length >= nPick) break; if (r.dir >= 0 && !want.includes(r.s)) want.push(r.s); }   // a down lean is never bought: its slot stays in cash
+  const why = s => { const r = order[place[s]]; return `lean ${r.x >= 0 ? '+' : ''}${r.x.toFixed(2)}, #${place[s] + 1} of ${n}`; };
+  const tgt = want.length ? v0 * (1 - 0.002) / nPick : 0;   // equal slices of the whole account; a sliver stays back for fees
+  const trades = [], minT = Math.max(PAPER.minTrade, tgt * 0.1);   // a holding within a tenth of its slice is left alone: trimming it costs more than it fixes
+  const sell = (s, sh, reason) => {
+    const p = a.pos[s], q = px(s), fill = q * (1 - PAPER.spread), gross = sh * fill, f = paperFees(sh, gross);
+    const fee = cents(f.sec + f.taf + PAPER.commission), share = sh / p.sh, basis = p.cost * share;
+    a.cash = cents(a.cash + gross - fee); a.fees.sec = cents(a.fees.sec + f.sec); a.fees.taf = cents(a.fees.taf + f.taf); a.fees.commission = cents(a.fees.commission + PAPER.commission);
+    a.fees.spread += sh * q * PAPER.spread;
+    trades.push({at: m.at, s, side: 'sell', sh: +sh.toFixed(6), q, fill: +fill.toFixed(4), amt: cents(gross), fee, pl: cents(gross - fee - basis), why: reason});
+    p.cost -= basis; p.sh -= sh;
+    if (p.sh < 1e-6 || share > 0.9999) delete a.pos[s];
+  };
+  const buy = (s, amt, reason) => {
+    amt = Math.min(amt, a.cash - PAPER.commission); if (amt < PAPER.minTrade) return;
+    const q = px(s), fill = q * (1 + PAPER.spread), sh = Math.floor(amt / fill * 1e6) / 1e6, cost = cents(sh * fill);
+    a.cash = cents(a.cash - cost - PAPER.commission); a.fees.commission = cents(a.fees.commission + PAPER.commission);
+    a.fees.spread += sh * q * PAPER.spread;
+    const p = a.pos[s] || (a.pos[s] = {sh: 0, cost: 0, at: m.at});
+    p.sh = +(p.sh + sh).toFixed(6); p.cost += cost; a.px[s] = q;
+    trades.push({at: m.at, s, side: 'buy', sh, q, fill: +fill.toFixed(4), amt: cost, fee: PAPER.commission, why: reason});
+  };
+  for (const s of Object.keys(a.pos)) {
+    if (!want.includes(s)) { const r = order[place[s]]; sell(s, a.pos[s].sh, !r ? 'not quoted' : r.dir < 0 ? 'now leans down, ' + why(s) : 'dropped out of the top ' + nKeep + ', ' + why(s)); continue; }
+    const over = a.pos[s].sh * px(s) - tgt;
+    if (over > minT) sell(s, Math.min(a.pos[s].sh, over / px(s)), 'trim to an equal slice');
+  }
+  for (const s of want) {
+    if (!a.pos[s]) buy(s, tgt, why(s));
+    else if (tgt - a.pos[s].sh * px(s) > minT) buy(s, tgt - a.pos[s].sh * px(s), 'top up to an equal slice, ' + why(s));
+  }
+  a.fees.spread = cents(a.fees.spread);
+  for (const s in a.px) if (!a.pos[s]) delete a.px[s];
+  a.week = weekOf(m.day);
+  a.weeks.push({wk: a.week, d: m.day, at: m.at, v0: cents(paperValue(a, m.px)), m0: m.spx, p: want.map(s => [s, +order[place[s]].x.toFixed(3), px(s)]), n: trades.length});
+  a.trades = a.trades.concat(trades).slice(-600);
+}
+// What the app sees right now, in paperStep()'s terms. Only live prices from the current session count.
+function paperMarket() {
+  if (S.source !== 'live') return null;
+  const ref = S.quotes['AAPL'] || S.quotes['^GSPC'], per = ref && ref.period, now = Date.now() / 1000;
+  if (!ref || !per || !per.regular) return null;
+  const day = dayOf(ref.time, ref.gmt), open = marketState().key === 'open', px = {}, rank = [];
+  for (const u of UNIVERSE) {
+    const q = S.quotes[u.sym], pr = S.pred[u.sym];
+    if (!q || !(q.price > 0) || dayOf(q.time, q.gmt) !== day) continue;
+    px[u.sym] = q.price;
+    if (pr && ok(pr.score)) rank.push({s: u.sym, x: pr.score, dir: pr.dir});
+  }
+  const mq = S.quotes['^GSPC'];
+  return {at: Date.now(), day, open, mins: open ? (now - per.regular.start) / 60 : 0, px, spx: mq && mq.price > 0 ? mq.price : 0, rank};
+}
+// The live scorecard of the machine that trades, so the page can show whether its leans are getting better.
+function paperModel() {
+  const L = S.learn || learnLoad();
+  return {use: !!L.use, from: L.from, days: L.days, w: L.w.map(x => +x.toFixed(4)), scored: (S.score.days || []).map(d => [d.d, d.n, d.hit])};
+}
+
+/* ── the Paper account section: reads the account that the scheduled job keeps ── */
+S.paper = {acct: null, at: 0, err: '', busy: false};
+async function paperFetch(force) {
+  const P = S.paper;
+  if (P.busy || (!force && Date.now() - P.at < 10 * 60e3)) return;
+  P.busy = true;
+  try {
+    const r = await fetch(PAPER_URL + (PAPER_URL.includes('?') ? '&' : '?') + 't=' + Math.floor(Date.now() / 60e3), {cache: 'no-store'});
+    if (r.status === 404) { P.acct = null; P.err = 'none'; }
+    else if (!r.ok) throw new Error('HTTP ' + r.status);
+    else { const j = await r.json(); if (!j || j.v !== 1 || !j.pos) throw new Error('unreadable account file'); P.acct = j; P.err = ''; }
+  } catch (e) { P.err = String(e && e.message || e); }
+  P.at = Date.now(); P.busy = false; renderPaper();
+}
+const fmtUsd = x => !ok(x) ? '–' : (x < 0 ? '−' : '') + '$' + Math.abs(x).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+function renderPaper() {
+  const el = $('#a-paper'); if (!el) return;
+  const P = S.paper, a = P.acct;
+  if (!P.at) paperFetch();
+  const head = `<h2>Paper account <span class="sub">$1,000 of pretend money trading the one-week leans, from the day it opened, with real costs</span>
+    <span class="sp-r"><button class="icon-btn" data-act="paper-reload" title="Read the account again">Refresh</button></span></h2>`;
+  if (!a) {
+    el.innerHTML = head + `<p class="hint" id="pp-none">${P.busy || !P.at ? 'Loading the paper account…' : P.err === 'none' ? 'The paper account has not opened yet. It opens on the first scheduled run during market hours, at least 30 minutes after the open, and buys its first picks then.' : 'Could not read the paper account (' + esc(P.err) + '). It is kept on GitHub, so it needs an internet connection.'}</p>`;
+    return;
+  }
+  // Value it at this window's live prices when they are newer than the last run's.
+  const live = S.source === 'live' && S.updated > a.at, px = {};
+  for (const s in a.pos) { const q = S.quotes[s]; px[s] = live && q && q.price > 0 ? q.price : a.px[s]; }
+  const mq = S.quotes['^GSPC'], spx = live && mq && mq.price > 0 ? mq.price : a.marks[a.marks.length - 1].m;
+  const val = paperValue(a, px), ret = val / a.rules.start - 1, bench = a.rules.start * (1 - a.rules.spread) * spx / a.m0, bret = bench / a.rules.start - 1;
+  const fees = a.fees.spread + a.fees.sec + a.fees.taf + a.fees.commission, W = paperWeeks(a);
+  const when = t => new Date(t).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+  const gap = ret - bret;
+  const pass = W.w.length >= a.rules.pass.weeks && W.t >= a.rules.pass.t && gap > 0;
+  const verdict = pass ? `Passed: ${W.w.length} weeks, ahead of the S&P 500 by ${fmtPct(gap, 1)}, and steady enough that luck is an unlikely explanation.`
+    : `Not yet. The bar: at least ${a.rules.pass.weeks} weeks of results (${W.w.length} so far), ahead of the S&P 500 after costs, and weekly gains steady enough that luck is an unlikely explanation (a t-score of ${a.rules.pass.t} or more; now ${W.w.length > 2 ? W.t.toFixed(1) : 'too few weeks to tell'}).`;
+  const hold = Object.keys(a.pos).map(s => ({s, sh: a.pos[s].sh, cost: a.pos[s].cost, v: a.pos[s].sh * px[s]})).sort((x, y) => y.v - x.v);
+  const lastTrades = a.trades.filter(t => t.at === (a.weeks.length ? a.weeks[a.weeks.length - 1].at : 0));
+  const sc = (a.model && a.model.scored) || [], scN = sc.reduce((s, d) => s + d[1], 0), scH = sc.reduce((s, d) => s + d[2], 0);
+  const recent = sc.slice(-10), rN = recent.reduce((s, d) => s + d[1], 0), rH = recent.reduce((s, d) => s + d[2], 0);
+  el.innerHTML = head + `
+    <p class="hint">Opened ${scoreDay(a.day0)} with ${fmtUsd(a.rules.start)}. ${live ? 'Valued at this window’s live prices.' : 'Valued at the last run’s prices, ' + when(a.at) + '.'} Picks are made by the scheduled job, only from prices it could see at the time, and every run is committed to the repository's paper-trading branch.</p>
+    <div class="stats" id="pp-stats">
+      <div><span>Account value</span><b>${fmtUsd(val)}</b></div>
+      <div><span>Return</span><b>${pctSpan(ret)}</b></div>
+      <div title="$1,000 put into an S&P 500 fund at the same moment, paying the same spread (price only)"><span>Same $1,000 in the S&P 500</span><b>${fmtUsd(bench)} <small>(${fmtPct(bret)})</small></b></div>
+      <div><span>Ahead of the S&P 500</span><b>${pctSpan(gap)}</b></div>
+      <div title="Spreads and slippage ${fmtUsd(a.fees.spread)}, SEC fee ${fmtUsd(a.fees.sec)}, FINRA fee ${fmtUsd(a.fees.taf)}, commissions ${fmtUsd(a.fees.commission)}"><span>Costs paid</span><b>${fmtUsd(fees)}</b></div>
+      <div><span>Cash</span><b>${fmtUsd(a.cash)}</b></div>
+      <div title="Closed weeks in which the account did better than the S&P 500"><span>Weeks ahead of the index</span><b>${W.w.length ? W.beat + ' of ' + W.w.length : '–'}</b></div>
+      <div title="Of the stocks bought each week, how many were higher a week later"><span>Picks that rose</span><b>${ratePct(W.up, W.picks)} <small>${W.picks ? '(' + W.up + ' of ' + W.picks + ')' : ''}</small></b></div>
+    </div>
+    <p class="pp-verdict ${pass ? 'up' : ''}" id="pp-verdict"><b>Ready for real money?</b> ${esc(verdict)}</p>
+    <div class="sc-grid"><div><h3>Holdings</h3>
+      <table class="sc-t" id="pp-hold"><thead><tr><th>Stock</th><th class="num">Shares</th><th class="num">Cost</th><th class="num">Value</th><th class="num">Gain</th></tr></thead><tbody>
+      ${hold.length ? hold.map(h => `<tr data-sym="${esc(h.s)}"><td>${esc(h.s)}</td><td class="num">${h.sh.toFixed(4)}</td><td class="num">${fmtUsd(h.cost)}</td><td class="num">${fmtUsd(h.v)}</td><td class="num">${pctSpan(h.v / h.cost - 1)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">All cash</td></tr>'}</tbody></table></div>
+      <div><h3>Weeks</h3>
+      <table class="sc-t" id="pp-weeks"><thead><tr><th>Week of</th><th class="num">Account</th><th class="num">S&amp;P 500</th><th class="num">Picks up</th></tr></thead><tbody>
+      ${a.weeks.slice().reverse().slice(0, 12).map(w => { const open = w.v1 == null, v1 = open ? val : w.v1, m1 = open ? spx : w.m1;
+        return `<tr><td>${scoreDay(w.d)}${open ? ' <span class="muted">(so far)</span>' : ''}</td><td class="num">${pctSpan(v1 / w.v0 - 1)}</td><td class="num">${pctSpan(m1 / w.m0 - 1)}</td><td class="num">${open ? '–' : w.up + ' of ' + w.p.length}</td></tr>`; }).join('')}</tbody></table></div></div>
+    <h3 class="sc-h">Latest trades${lastTrades.length ? ', ' + when(lastTrades[0].at) : ''}</h3>
+    <div class="tablewrap" style="max-height:260px"><table class="sc-t" id="pp-trades"><thead><tr><th>Trade</th><th class="num">Shares</th><th class="num">Fill</th><th class="num">Amount</th><th class="num">Fees</th><th class="l">Why</th></tr></thead><tbody>
+      ${lastTrades.length ? lastTrades.map(t => `<tr><td><span class="${t.side === 'buy' ? 'up' : 'down'}">${t.side === 'buy' ? 'Buy' : 'Sell'}</span> ${esc(t.s)}</td><td class="num">${t.sh.toFixed(4)}</td><td class="num">${fmtP(t.fill)}</td><td class="num">${fmtUsd(t.amt)}</td><td class="num">${t.fee ? fmtUsd(t.fee) : '–'}</td><td class="l muted">${esc(t.why)}${t.pl != null ? ' · ' + (t.pl >= 0 ? 'gain ' : 'loss ') + fmtUsd(Math.abs(t.pl)) : ''}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">No trades yet</td></tr>'}</tbody></table></div>
+    ${scN ? `<p class="hint" id="pp-model" style="margin-top:8px">The trading job's own scorecard: ${ratePct(scH, scN)} of its one-week leans were right (${scH} of ${scN}, ${sc.length} session${sc.length > 1 ? 's' : ''})${sc.length > recent.length ? `; over the latest ${recent.length} sessions, ${ratePct(rH, rN)}` : ''}. Its weights come from ${esc(a.model.from === 'rules' ? 'the starting rules' : a.model.from)}${a.model.days ? ', adjusted by ' + a.model.days + ' scored live sessions' : ''}.</p>` : ''}
+    <h3 class="sc-h">How it trades</h3>
+    <p class="hint">Once a week, on the first run at least ${a.rules.waitMin} minutes after the open, it ranks every watched stock by its lean score and holds the top fifth in equal slices, the setup that did best in the replayed years. A holding stays while it remains in the top two-fifths, to save costs; a stock leaning down is never bought, and its slice stays in cash. Fills are the quote at that moment plus ${fmtPct(a.rules.spread, 2).replace('+', '')} for spread and slippage; each sale also pays the SEC fee ($${(a.rules.secRate * 1e6).toFixed(2)} per million) and FINRA's fee ($${a.rules.tafRate} a share), rounded up to the cent. Commissions are $${a.rules.commission}, as at most US brokers.</p>
+    <h3 class="sc-h">Counterpoints</h3><ul class="ol-cav">
+      <li>A few weeks prove nothing either way. Weekly returns swing far more than any edge these leans could have, which is why the bar asks for half a year and a steady margin.</li>
+      <li>In ten years of replayed prices the same setup beat the market in one stretch and lost in another. Past results do not carry over reliably.</li>
+      <li>It ignores dividends and taxes, and fills at a quote that can be a few seconds to minutes old. Real money would add tax on short-term gains, which are taxed as income.</li>
+      <li>Pretend money, not financial advice.</li></ul>`;
+}
+document.addEventListener('click', ev => {
+  const act = ev.target.closest('[data-act="paper-reload"]'); if (!act) return;
+  ev.stopPropagation(); paperFetch(true);
+}, true);
+
 /* ───────── market state ───────── */
 function marketState() {
   if (S.source === 'demo') return {key:'demo', label:'Simulated session'};
@@ -1955,7 +2156,7 @@ function renderAnalysis() {
   renderNewsCard();
   renderOutlook();
   renderScore();
-  renderLearn(); renderSim();
+  renderLearn(); renderSim(); renderPaper();
   renderFull();
   $('#a-foot').innerHTML = `Prices: Yahoo Finance (unofficial feed, may be delayed; index and ETF data included). Statistics are computed in this window from one year of daily closes: typical day = 30-session standard deviation of daily returns, RSI = 14-day Wilder, beta = 60 sessions vs the S&amp;P 500. Sector performance uses the SPDR sector ETFs. The sector outlook ranks those ETFs against the S&amp;P 500 using relative strength over 1, 3, 6 and 12 months, a 2-year reversal measure from weekly closes, trend, breadth, and volatility. The "lean" is a weighted blend of six simple price signals (trend, one-month momentum, RSI, size of latest move, sector and market backdrop), shown as a rough score and never as a guarantee. Each lean is a call on the coming week. The scorecard compares each recorded lean with the close five sessions later and is kept only in this browser. Learning adjusts the six weights after each scored session (online logistic regression on one-week direction, pulled toward the starting weights); the simulation rebuilds the same signals for every past session from daily closes and trades them, practising on the older 70% of the history and testing on the newest 30%. News: Google News search results limited to ${NEWS_OUTLETS.length} outlets (${NEWS_OUTLETS.join(', ')}), 8-K filings from SEC EDGAR, and posts from company accounts on Bluesky whose handle is the company's own domain. Headlines are matched to stocks by company name, so a few will be off. The headline "wording" check is a crude keyword count, and news never feeds the lean or the scorecard. <b>Nothing here is investment advice.</b>`;
 }
