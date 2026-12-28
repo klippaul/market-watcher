@@ -15,7 +15,6 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Next up
 
-- [ ] **Run the tests on every pull request** with a GitHub Actions workflow.
 - [ ] **Accessibility pass.** Full keyboard navigation, screen-reader labels, and a table view for each chart.
 - [ ] **Lighter refresh.** Update only the numbers that changed instead of redrawing the whole analysis view each minute.
 - [ ] **Light and dark toggle.** Let the viewer override the system theme.
@@ -27,6 +26,7 @@ Reorder, edit, or add items to steer it. Anything under "Ground rules" applies t
 
 ## Done
 
+- [x] Tests on every pull request: GitHub Actions runs `tests/run.sh` on each pull request and on each change merged into `main`, so a broken check shows before the change is merged.
 - [x] Pre-market and after-hours prices: while the regular session is closed, each stock's latest trade outside regular hours is shown against its last close, in the compact ticker, the analysis view and the detail sheet. Context only.
 - [x] One-week leans: every stock and market lean is a call on the coming week, scored five sessions later, and learned from one-week outcomes, so one-week simulation weights can drive them.
 - [x] Extra inputs and holding periods: five more price inputs that start at zero weight and are learned, and a simulation that can hold for a session, a week or a month, or buy the top fifth. Volume and news tone were checked and left out.

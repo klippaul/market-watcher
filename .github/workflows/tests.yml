@@ -1,0 +1,40 @@
+# Runs the browser tests (tests/run.sh) on every pull request, and again on every change merged into main,
+# so a change that breaks a check shows a red mark on the pull request before it is merged.
+# Prices and news come from the mock feed in tests/mock_yahoo.js, and the checks that depend on the time of day
+# set their own clock, so the result does not depend on when this runs or on Yahoo being reachable.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run that is still going. Runs on main always finish.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  browser:
+    name: Browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # The same pinned Playwright as the paper account workflow. Nothing is added to the repository.
+      - name: Install headless Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+
+      - name: Run the browser checks
+        run: bash tests/run.sh
