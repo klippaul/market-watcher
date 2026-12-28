@@ -211,6 +211,7 @@ If you run the script version on Windows, notifications need the `window.ps1` th
 | `server.py` | Local server for Mac, Linux, or Windows with Python |
 | `windows/` | The installed Windows app: `Ticker.exe` source (C#, WebView2), its icon, and the Inno Setup installer script |
 | `.github/workflows/windows.yml` | Builds, self-tests and packages the Windows app on every push; a `v*` tag publishes a release |
+| `.github/workflows/tests.yml` | Runs the browser tests on every pull request and on every change merged into `main` |
 | `paper/run.js`, `.github/workflows/paper.yml` | The paper account's hourly run, and the schedule that starts it |
 | `tests/` | Browser tests and a mock price and news feed |
 | `IMPROVEMENTS.md` | The backlog the weekly improvement run works from |
@@ -219,7 +220,7 @@ Both servers accept `--port`/`-Port` to change the port, `--no-open`/`-NoOpen` t
 
 ## Development
 
-`tests/run.sh` starts two local servers (one against a mock price feed) and runs about 145 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change.
+`tests/run.sh` starts two local servers (one against a mock price feed) and runs about 145 browser checks with Playwright. It needs Python 3, Node, and Playwright with Chromium. Run it before sending a change. GitHub Actions runs the same script on every pull request and on every change merged into `main`, so a broken check shows as a red mark on the pull request before it is merged. The checks use the mock feed and fixed clocks, so the result does not depend on the day or hour they run.
 
 The Windows app builds with `dotnet build windows/Ticker.csproj -c Release` (the .NET SDK can build it on Linux or Mac too). GitHub Actions also runs `Ticker.exe --selftest` on a Windows machine, which checks the relay, loads the page in WebView2 and saves screenshots of both views, then builds the installer with Inno Setup and installs and uninstalls it. Every change merged into `main` is published as a new release automatically (a pushed `v*` tag also publishes one).
 
